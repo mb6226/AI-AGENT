@@ -259,10 +259,20 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             def assert_recovery(label):
                 recovery = call("get_project_recovery", {"project_id": project_id})
                 assert recovery["project"]["id"] == project_id, label
+                assert recovery["project"]["name"] == "Compose persistent-volume acceptance", label
                 assert [x["id"] for x in recovery["objectives"]] == [expected["objective_id"]], label
+                assert recovery["objectives"][0]["title"] == "Preserve project memory", label
                 assert [x["id"] for x in recovery["tasks"]] == [expected["task_id"]], label
+                assert recovery["tasks"][0]["title"] == "Verify persistent storage lifecycle", label
+                assert recovery["tasks"][0]["status"] == "READY", label
                 assert [x["id"] for x in recovery["decisions"]] == [expected["decision_id"]], label
+                assert recovery["decisions"][0]["rationale"] == (
+                    "Container filesystems are disposable; named database storage persists"
+                ), label
                 assert [x["id"] for x in recovery["evidence"]] == [expected["evidence_id"]], label
+                assert recovery["evidence"][0]["description"] == (
+                    "Real Compose runtime acceptance evidence"
+                ), label
                 assert len(recovery["events"]) == 6, label
                 assert recovery["recovery"]["history"]["integrity"]["valid"] is True, label
                 assert recovery["recovery"]["history"]["complete_event_history_included"] is True, label
@@ -352,6 +362,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
                 timeout=180,
             )
             assert backup_file.is_file() and backup_file.stat().st_size > 0
+            assert backup_file.stat().st_mode & 0o777 == 0o600
             assert postgres_password not in backup_run.stdout + backup_run.stderr
 
             missing = compose(
@@ -401,6 +412,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
                 "'events', (SELECT count(*) FROM pm.memory_events WHERE project_id='" + project_id + "'::uuid),"
                 "'snapshot_hashes_valid', (SELECT bool_and(digest(state_json::text,'sha256')=state_sha256) FROM pm.memory_snapshots WHERE project_id='" + project_id + "'::uuid),"
                 "'sequence_contiguous', (SELECT count(*)=6 AND min(project_sequence)=1 AND max(project_sequence)=6 FROM pm.memory_events WHERE project_id='" + project_id + "'::uuid),"
+                "'event_chain_links_valid', (SELECT NOT EXISTS (SELECT 1 FROM pm.memory_events e LEFT JOIN pm.memory_events p ON p.project_id=e.project_id AND p.project_sequence=e.project_sequence-1 WHERE e.project_id='" + project_id + "'::uuid AND ((e.project_sequence=1 AND e.previous_event_hash IS NOT NULL) OR (e.project_sequence>1 AND (p.event_id IS NULL OR e.previous_event_hash IS DISTINCT FROM p.event_hash))))),"
                 "'watermark_valid', (SELECT p.memory_sequence=6 AND p.last_event_hash=e.event_hash FROM pm.projects p JOIN pm.memory_events e ON e.project_id=p.id AND e.project_sequence=6 WHERE p.id='" + project_id + "'::uuid)"
                 ")"
             )
@@ -413,7 +425,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
                 "project": 1, "objectives": 1, "tasks": 1, "decisions": 1,
                 "evidence": 1, "sessions": 1, "events": 6,
                 "snapshot_hashes_valid": True, "sequence_contiguous": True,
-                "watermark_valid": True,
+                "event_chain_links_valid": True, "watermark_valid": True,
             }, f"Restored project memory mismatch: {restored_state}"
             record("ACCEPTANCE", json.dumps({
                 "project_id": project_id, "expected": expected,
