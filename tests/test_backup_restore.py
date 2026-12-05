@@ -67,6 +67,32 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
     )
     source = service.get_project_recovery(project_id)
     assert source is not None
+    with psycopg.connect(admin_dsn) as conn:
+        source_counts = {
+            table: conn.execute(
+                sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
+            ).fetchone()["n"]
+            for table in (
+                "projects","project_members","tenants","tenant_memberships",
+                "tenant_audit_events","objectives","tasks","decisions","evidence",
+                "sessions","memory_snapshots","memory_events","event_evidence_refs",
+                "task_evidence","idempotency_requests",
+            )
+        }
+        source_event_integrity = conn.execute(
+            """SELECT event_id,project_sequence,event_hash,previous_event_hash,
+                      recorded_at,actor_user_id
+                 FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
+            (project_id,),
+        ).fetchall()
+        source_snapshot_integrity = conn.execute(
+            """SELECT id,memory_sequence,event_hash,state_sha256,created_at
+                 FROM pm.memory_snapshots WHERE project_id=%s ORDER BY memory_sequence""",
+            (project_id,),
+        ).fetchall()
+        source_tenant = conn.execute(
+            "SELECT tenant_id,owner_user_id FROM pm.projects WHERE id=%s", (project_id,)
+        ).fetchone()
     assert len(source["events"]) == 9
     assert len(source["task_evidence"]) == 1
     assert source["tasks"][0]["status"] == "DONE"
@@ -96,6 +122,31 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         )
         recovered = restored_service.get_project_recovery(project_id)
         assert recovered is not None
+        with psycopg.connect(restore_dsn) as conn:
+            restored_counts = {
+                table: conn.execute(
+                    sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
+                ).fetchone()["n"]
+                for table in source_counts
+            }
+            restored_event_integrity = conn.execute(
+                """SELECT event_id,project_sequence,event_hash,previous_event_hash,
+                          recorded_at,actor_user_id
+                     FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
+                (project_id,),
+            ).fetchall()
+            restored_snapshot_integrity = conn.execute(
+                """SELECT id,memory_sequence,event_hash,state_sha256,created_at
+                     FROM pm.memory_snapshots WHERE project_id=%s ORDER BY memory_sequence""",
+                (project_id,),
+            ).fetchall()
+            restored_tenant = conn.execute(
+                "SELECT tenant_id,owner_user_id FROM pm.projects WHERE id=%s", (project_id,)
+            ).fetchone()
+        assert restored_counts == source_counts
+        assert restored_event_integrity == source_event_integrity
+        assert restored_snapshot_integrity == source_snapshot_integrity
+        assert restored_tenant == source_tenant
         assert recovered["project"]["name"] == source["project"]["name"]
         assert recovered["project"]["description"] == source["project"]["description"]
         assert [str(x["id"]) for x in recovered["objectives"]] == [objective["objective_id"]]
