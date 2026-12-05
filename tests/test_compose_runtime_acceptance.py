@@ -336,6 +336,10 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             assert before_volume == after_volume, "PostgreSQL named volume identity changed"
 
             # Exercise the actual backup wrapper, not pg_dump directly.
+            pg_dump_version = compose("run", "--rm", "--no-deps", "migrate", "pg_dump", "--version")
+            pg_restore_version = compose("run", "--rm", "--no-deps", "migrate", "pg_restore", "--version")
+            assert " 16." in pg_dump_version.stdout, pg_dump_version.stdout
+            assert " 16." in pg_restore_version.stdout, pg_restore_version.stdout
             backup_dir = tmp_path / "backup"
             backup_dir.mkdir()
             backup_dir.chmod(0o777)
