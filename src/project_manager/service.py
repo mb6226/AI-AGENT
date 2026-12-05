@@ -166,9 +166,18 @@ class ProjectManagerService:
             if replay is not None:
                 return replay
             actor = self._actor(conn)
-            tenant = conn.execute(
-                "SELECT pm.resolve_actor_tenant(%s) AS tenant_id", (tenant_id,)
-            ).fetchone()["tenant_id"]
+            try:
+                tenant = conn.execute(
+                    "SELECT pm.resolve_actor_tenant(%s) AS tenant_id", (tenant_id,)
+                ).fetchone()["tenant_id"]
+            except psycopg.errors.InvalidParameterValue as exc:
+                raise ValueError(
+                    "tenant_id is required when the user belongs to multiple active tenants"
+                ) from exc
+            except psycopg.errors.InsufficientPrivilege as exc:
+                raise PermissionError(
+                    "The authenticated user is not an active member of the selected tenant"
+                ) from exc
             project_id = uuid.uuid4()
             conn.execute(
                 """INSERT INTO pm.projects(id,name,slug,description,owner_user_id,tenant_id)
