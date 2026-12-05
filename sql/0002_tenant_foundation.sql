@@ -43,8 +43,8 @@ CREATE TABLE pm.tenant_memberships (
   revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
   revoked_at timestamptz,
   PRIMARY KEY (tenant_id,user_id),
-  CHECK ((status='REVOKED' AND revoked_at IS NOT NULL)
-      OR (status<>'REVOKED' AND revoked_at IS NULL))
+  CHECK ((status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL)
+      OR (status<>'REVOKED' AND revoked_at IS NULL AND revoked_by IS NULL))
 );
 CREATE UNIQUE INDEX uq_tenant_single_active_owner
   ON pm.tenant_memberships(tenant_id)
@@ -96,8 +96,8 @@ ALTER TABLE pm.project_members
   ADD COLUMN revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
   ADD COLUMN revoked_at timestamptz,
   ADD CONSTRAINT ck_project_member_revocation
-    CHECK ((status='REVOKED' AND revoked_at IS NOT NULL)
-        OR (status='ACTIVE' AND revoked_at IS NULL)),
+    CHECK ((status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL)
+        OR (status='ACTIVE' AND revoked_at IS NULL AND revoked_by IS NULL)),
   ADD CONSTRAINT ck_project_owner_membership_active
     CHECK (role<>'OWNER' OR status='ACTIVE');
 
