@@ -80,6 +80,26 @@ jobs:
           grep -q 'snapshot' docs/cross-conversation-identity-and-memory.md
           grep -q 'Threat' docs/identity-security-threat-model.md
           grep -q 'M6' docs/production-readiness-roadmap.md
+      - name: Validate M0 identity decision package
+        run: |
+          set -eu
+          for doc in \
+            docs/identity-provider-evaluation.md \
+            docs/oauth-token-contract.md \
+            docs/multi-user-database-identity-decision.md \
+            docs/m0-architecture-decisions.md \
+            docs/m0-open-questions-and-risks.md; do
+            test -s "$doc"
+            grep -q '^# ' "$doc"
+            grep -qi 'status' "$doc"
+            echo "validated $doc ($(wc -l < "$doc") lines)"
+          done
+          grep -q 'Auth0' docs/identity-provider-evaluation.md
+          grep -q 'resource' docs/oauth-token-contract.md
+          grep -q 'session_user' docs/multi-user-database-identity-decision.md
+          grep -q 'RECOMMENDED' docs/m0-architecture-decisions.md
+          grep -q 'UNRESOLVED' docs/m0-open-questions-and-risks.md
+          grep -q 'DEC-01 through DEC-05' docs/m0-architecture-decisions.md
       - name: Compile application and tests
         run: python -m compileall -q src tests
       - name: Validate production shell scripts and Compose configuration
