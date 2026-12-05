@@ -86,6 +86,15 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
     )
     project_b = uuid.UUID(project_b_result["project_id"])
 
+    # Project tenant ownership cannot be reassigned by an application login.
+    with psycopg.connect(os.environ["PM_RUNTIME_DSN"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with conn.transaction():
+                conn.execute(
+                    "UPDATE pm.projects SET tenant_id=%s WHERE id=%s",
+                    (tenant_b, private_a),
+                )
+
     # Tenant A owner cannot read, modify, or discover Tenant B's project.
     assert owner.get_project_recovery(project_b) is None
     assert owner.get_project_memory(project_b) is None
@@ -151,6 +160,13 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
         finally:
             conn.execute("ALTER TABLE pm.project_members ENABLE TRIGGER USER")
     assert outsider.get_project_memory(viewable) is None
+    with psycopg.connect(admin_dsn) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with conn.transaction():
+                conn.execute(
+                    "DELETE FROM pm.project_members WHERE project_id=%s AND user_id=%s",
+                    (viewable, outsider_id),
+                )
 
     # Client GUCs are not identity credentials; session_user remains decisive.
     with psycopg.connect(os.environ["PM_OTHER_DSN"], row_factory=dict_row) as conn:
@@ -170,6 +186,10 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
             idempotency_key="forged-" + uuid.uuid4().hex,
             tenant_id=unassigned_tenant,
         )
+    with psycopg.connect(admin_dsn) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with conn.transaction():
+                conn.execute("DELETE FROM pm.tenants WHERE id=%s", (unassigned_tenant,))
 
     # Database composite FKs reject a Project Membership whose tenant does
     # not own that Project, even when the user is a member of both tenants.
