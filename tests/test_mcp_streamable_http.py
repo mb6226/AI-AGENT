@@ -61,6 +61,8 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
     try:
         unauthenticated = httpx.get(endpoint, timeout=3, follow_redirects=False)
         assert unauthenticated.status_code == 401
+        assert httpx.get(f"http://127.0.0.1:{port}/health/live", timeout=3).status_code == 200
+        assert httpx.get(f"http://127.0.0.1:{port}/health/ready", timeout=3).status_code == 200
 
         async def exercise_protocol():
             async with httpx.AsyncClient(
@@ -77,7 +79,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
                         discovered = await client.list_tools()
                         names = {tool.name for tool in discovered.tools}
                         assert {"create_project", "update_project", "get_project_memory",
-                                "get_project_overview", "create_objective", "create_session",
+                                "get_project_overview", "get_project_recovery", "create_objective", "create_session",
                                 "create_task", "create_decision", "recover_session"} <= names
 
                         slug = "mcp-" + uuid.uuid4().hex[:12]
