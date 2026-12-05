@@ -3,7 +3,7 @@
 **Status:** M1 implementation authorized by the product owner and database foundation implemented; see the M1 implementation and security reports. Independent security review remains a production gate.  
 **Precondition:** SATISFIED — Model C and the core tenant/project semantics were explicitly approved on 2026-12-06. Other Pre-M1 recommendations remain recommendations.  
 **Implementation starting point:** 04fd872643db902d8f0ba6636ce1ca0e91df24fd  
-**Scope:** Future database migration and RLS work only. The executable implementation is in sql/0002_tenant_foundation.sql, scripts/migrate.sh and the related service/tests. This file remains the normative M1 scope specification; implementation deviations and deferred work are recorded below.
+**Scope:** M1 database migration and RLS foundation only. The executable implementation is in sql/0002_tenant_foundation.sql, scripts/migrate.sh and the related service/tests. This file remains the normative M1 scope specification; implementation deviations and deferred work are recorded below.
 
 ## 1. Objective and non-goals
 
