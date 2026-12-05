@@ -117,7 +117,7 @@ Implemented in the forward-only migration sql/0002_tenant_foundation.sql and the
 
 **Not included in M1:** invitation delivery, tenant/project membership administration APIs, Project Owner transfer, independent human Evidence Reviewer governance, request-scoped identity routing, OAuth, public deployment or billing. These remain later milestones. No existing project/event/history identifiers are rewritten.
 
-**Verification:** PostgreSQL integration 16/16 passed with 0 skipped; full Compose runtime/persistent-volume acceptance 1/1 passed with 0 skipped in the latest green run. See [M1 implementation report](m1-implementation-report.md) and [M1 security review](m1-security-review.md).
+**Verification:** PostgreSQL integration 16/16 passed with 0 skipped; full Compose runtime/persistent-volume acceptance 1/1 passed with 0 skipped in the latest green run 47583088143. See [M1 implementation report](m1-implementation-report.md) and [M1 security review](m1-security-review.md).
 
 **Exit gate:** M1 database foundation is implemented and CI-verified. Production multi-user onboarding remains blocked on independent security review and M2/M3.
 
