@@ -279,6 +279,20 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
         )
     assert owner.get_project_memory(project_id) is not None
 
+    for blocked_status in ("DELETION_PENDING", "DELETED", "TOMBSTONED"):
+        with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
+            conn.execute(
+                "UPDATE pm.tenants SET status=%s,updated_by=%s WHERE id=%s",
+                (blocked_status, owner_id, tenant_id),
+            )
+        assert owner.get_project_memory(project_id) is None
+        with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
+            conn.execute(
+                "UPDATE pm.tenants SET status='ACTIVE',updated_by=%s WHERE id=%s",
+                (owner_id, tenant_id),
+            )
+    assert owner.get_project_memory(project_id) is not None
+
 
 def test_concurrent_distinct_database_identities_never_bleed(provision_test_identities):
     users = provision_test_identities
