@@ -269,6 +269,9 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
         tenant_id = conn.execute(
             "SELECT tenant_id FROM pm.projects WHERE id=%s", (project_id,)
         ).fetchone()["tenant_id"]
+    _seed_project_member(admin_dsn, tenant_id, project_id, outsider_id, owner_id, "VIEWER")
+    assert outsider.get_project_memory(project_id) is not None
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute(
             """UPDATE pm.tenant_memberships
                   SET status='REVOKED',revoked_at=clock_timestamp(),revoked_by=%s
@@ -277,13 +280,25 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
         )
     assert outsider.get_project_recovery(project_id) is None
 
-    # Restore the member for the independent tenant-suspension assertion.
+    # Restore the member, then prove INVITED is also non-authorizing.
     with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute(
             """UPDATE pm.tenant_memberships
                   SET status='ACTIVE',revoked_at=NULL,revoked_by=NULL
                 WHERE tenant_id=%s AND user_id=%s""",
             (tenant_id, outsider_id),
+        )
+    assert outsider.get_project_memory(project_id) is not None
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
+        conn.execute(
+            "UPDATE pm.tenant_memberships SET status='INVITED',updated_by=%s WHERE tenant_id=%s AND user_id=%s",
+            (owner_id, tenant_id, outsider_id),
+        )
+    assert outsider.get_project_memory(project_id) is None
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
+        conn.execute(
+            "UPDATE pm.tenant_memberships SET status='ACTIVE',updated_by=%s WHERE tenant_id=%s AND user_id=%s",
+            (owner_id, tenant_id, outsider_id),
         )
         conn.execute(
             "UPDATE pm.tenants SET status='SUSPENDED',updated_by=%s WHERE id=%s",
