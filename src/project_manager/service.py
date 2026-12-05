@@ -623,6 +623,49 @@ class ProjectManagerService:
         with self._connection() as conn:
             return self._project_overview_on_connection(conn, project_id)
 
+    def check_database(self) -> None:
+        """Fail readiness when the configured runtime database is unreachable."""
+        with self._connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+
+    def recover_session(
+        self, project_id: uuid.UUID, session_id: uuid.UUID
+    ) -> dict[str, Any] | None:
+        """Recover one persisted snapshot and report its integrity checks."""
+        with self._connection() as conn:
+            row = conn.execute(
+                """SELECT s.id AS session_id,s.status,s.start_memory_sequence,
+                          snap.id AS snapshot_id,
+                          snap.memory_sequence AS snapshot_memory_sequence,
+                          encode(snap.event_hash,'hex') AS event_hash,
+                          snap.state_json,
+                          encode(snap.state_sha256,'hex') AS state_sha256,
+                          (snap.state_sha256 =
+                           public.digest(convert_to(snap.state_json::text,'UTF8'),'sha256'))
+                            AS snapshot_hash_valid,
+                          (snap.memory_sequence=s.start_memory_sequence)
+                            AS snapshot_matches_session_start,
+                          (snap.memory_sequence=0 AND snap.event_hash IS NULL)
+                          OR EXISTS (
+                              SELECT 1 FROM pm.memory_events e
+                               WHERE e.project_id=s.project_id
+                                 AND e.project_sequence=snap.memory_sequence
+                                 AND e.event_hash=snap.event_hash
+                          ) AS snapshot_event_anchor_valid
+                   FROM pm.sessions s
+                   JOIN pm.memory_snapshots snap
+                     ON snap.project_id=s.project_id AND snap.id=s.context_snapshot_id
+                   WHERE s.project_id=%s AND s.id=%s""",
+                (project_id, session_id),
+            ).fetchone()
+        if row is not None:
+            row["snapshot_integrity_valid"] = bool(
+                row["snapshot_hash_valid"]
+                and row["snapshot_matches_session_start"]
+                and row["snapshot_event_anchor_valid"]
+            )
+        return row
+
     def get_project_recovery(self, project_id: uuid.UUID) -> dict[str, Any] | None:
         """Build a database-only continuation package for a fresh conversation.
 
