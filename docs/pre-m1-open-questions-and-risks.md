@@ -1,6 +1,6 @@
 # Pre-M1 Open Questions and Risks
 
-**Status:** OPEN product-owner decision register. No decisions here are APPROVED.  
+**Status:** Historical Pre-M1 decision register. P-01 through P-05 and the explicit single-user bootstrap rule in P-12 were subsequently resolved by the product owner's 2026-12-06 approval/implementation instruction. Other recommendations remain unresolved unless separately approved.  
 **Baseline:** 4c32d81389d18f7115009dba88e1b6d49ca26198  
 **Purpose:** Resolve product, security and migration dependencies before M1 implementation.
 
@@ -8,18 +8,18 @@
 
 | ID | Question | Recommended default | Why it matters | Status |
 |---|---|---|---|---|
-| P-01 | Is product B2B SaaS, internal/team, or personal? | B2B SaaS (Model C) | Determines tenant schema and lifecycle | **UNRESOLVED** |
-| P-02 | Is customer organization durable project owner? | Yes; tenant owns, named user is accountable project OWNER | Prevents personal account departure orphaning work | **UNRESOLVED** |
-| P-03 | Can a human belong to multiple tenants? | Yes, one user with many memberships | Consultants/partners and cross-customer users | **UNRESOLVED** |
-| P-04 | Can projects contain members from different tenants? | No initially | Avoids guest/federation complexity | **UNRESOLVED** |
-| P-05 | Do tenant admins see all projects? | No; require project membership | Prevents admin privilege becoming data access | **UNRESOLVED** |
+| P-01 | Is product B2B SaaS, internal/team, or personal? | B2B SaaS (Model C) | Determines tenant schema and lifecycle | **APPROVED / RESOLVED for M1 core scope** |
+| P-02 | Is customer organization durable project owner? | Yes; tenant owns, named user is accountable project OWNER | Prevents personal account departure orphaning work | **APPROVED / RESOLVED for M1 core scope** |
+| P-03 | Can a human belong to multiple tenants? | Yes, one user with many memberships | Consultants/partners and cross-customer users | **APPROVED / RESOLVED for M1 core scope** |
+| P-04 | Can projects contain members from different tenants? | No initially | Avoids guest/federation complexity | **APPROVED / RESOLVED for M1 core scope** |
+| P-05 | Do tenant admins see all projects? | No; require project membership | Prevents admin privilege becoming data access | **APPROVED / RESOLVED for M1 core scope** |
 | P-06 | Are independent human identities mandatory? | Yes; no shared accounts | Attribution and RLS | **UNRESOLVED** |
 | P-07 | Is independent evidence verification required? | Yes for VERIFIED/completion proof; no self-verification | Defines reviewer policy | **UNRESOLVED** |
 | P-08 | Is reviewer a project role or separate grant? | Separate reviewer grant | Avoids granting edit rights just to verify | **UNRESOLVED** |
 | P-09 | Who creates initial tenant and transfers tenant ownership? | Explicit bootstrap owner and audited transfer | Safe migration | **UNRESOLVED** |
 | P-10 | What does tenant suspension mean? | Deny ordinary access; break-glass only | Customer lockout/support semantics | **UNRESOLVED** |
 | P-11 | What deletion/retention/legal-hold rules apply? | Soft-delete; purge only after checks | Event history and user attribution | **UNRESOLVED** |
-| P-12 | Which bootstrap tenant receives existing projects? | One tenant only after owner confirms organization boundary | Backfill must not guess | **UNRESOLVED** |
+| P-12 | Which bootstrap tenant receives existing projects? | One tenant only after owner confirms organization boundary | Backfill must not guess | **APPROVED / RESOLVED for M1 core scope** |
 | P-13 | Target active users and concurrent requests? | Unknown; benchmark | Per-user LOGIN/pool sizing | **UNRESOLVED** |
 | P-14 | Credential lifecycle and secret-vault requirements? | Managed secret storage, rotation, disable/revoke, pool eviction | Per-user LOGIN operations | **UNRESOLVED** |
 | P-15 | Is managed SaaS identity (including Auth0) acceptable? | No provider/spend until approval | Commercial/privacy dependency | **UNRESOLVED** |
