@@ -223,11 +223,11 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
         migrated = ProjectManagerService(runtime_dsn=runtime_dsn, verifier_dsn=verifier_dsn)
         recovery = migrated.get_project_recovery(project_id)
         assert recovery is not None
-        assert recovery["project"]["id"] == str(project_id)
-        assert recovery["objectives"][0]["id"] == objective["objective_id"]
-        assert recovery["tasks"][0]["id"] == task["task_id"]
-        assert recovery["decisions"][0]["id"] == decision["decision_id"]
-        assert recovery["evidence"][0]["id"] == evidence["evidence_id"]
+        assert str(recovery["project"]["id"]) == str(project_id)
+        assert str(recovery["objectives"][0]["id"]) == str(objective["objective_id"])
+        assert str(recovery["tasks"][0]["id"]) == str(task["task_id"])
+        assert str(recovery["decisions"][0]["id"]) == str(decision["decision_id"])
+        assert str(recovery["evidence"][0]["id"]) == str(evidence["evidence_id"])
         assert str(recovery["recovery"]["latest_session"]["session_id"]) == str(session["session_id"])
         assert recovery["recovery"]["history"]["integrity"]["valid"] is True
     finally:
