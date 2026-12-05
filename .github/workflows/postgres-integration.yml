@@ -110,7 +110,10 @@ jobs:
           docs/tenant-and-project-authorization-model.md
           docs/evidence-verification-governance.md
           docs/m1-implementation-specification.md
+          docs/m1-implementation-report.md
+          docs/m1-security-review.md
           docs/pre-m1-open-questions-and-risks.md
+          docs/production-readiness-roadmap.md
           "
           for doc in $docs; do
             test -s "$doc"
@@ -123,6 +126,9 @@ jobs:
           grep -q 'session_user' docs/tenant-and-project-authorization-model.md
           grep -q 'submitter' docs/evidence-verification-governance.md
           grep -q 'rollback' docs/m1-implementation-specification.md
+          grep -q 'IMPLEMENTED AND CI-VERIFIED' docs/m1-implementation-report.md
+          grep -q 'FORCE ROW LEVEL SECURITY' docs/m1-security-review.md
+          grep -q 'M2' docs/m1-implementation-report.md
           grep -q 'M0.5' docs/production-readiness-roadmap.md
           python - <<'PY'
           from pathlib import Path
