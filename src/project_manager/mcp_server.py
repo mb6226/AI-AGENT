@@ -1,88 +1,188 @@
+"""Integrated MCP server for the AI Project Manager.
+
+The HTTP endpoint uses a deployment-scoped bearer credential and a dedicated
+PostgreSQL LOGIN identity. One deployment identity represents one authenticated
+application actor; do not share its database DSN across end users. For a
+multi-user public deployment, put an OAuth/OIDC gateway in front and provision
+a separate database identity/connection per actor before routing requests.
+"""
+from __future__ import annotations
+
+import hmac
+import logging
 import os
+import uuid
+from collections.abc import Callable
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from .service import ProjectManagerService
 
+logger = logging.getLogger("ai_project_manager.mcp")
+
 service = ProjectManagerService()
 mcp = FastMCP("ai-project-manager")
+
+
+def _invoke(tool_name: str, operation: Callable[[], Any]) -> Any:
+    """Consistent audit logging and error propagation for MCP tool calls."""
+    try:
+        result = operation()
+    except (ValueError, LookupError, PermissionError) as exc:
+        logger.warning("mcp_tool_rejected tool=%s error_type=%s",
+                       tool_name, type(exc).__name__)
+        raise
+    except Exception:
+        logger.exception("mcp_tool_failed tool=%s", tool_name)
+        raise
+    logger.info("mcp_tool_succeeded tool=%s", tool_name)
+    return result
 
 
 @mcp.tool()
 def create_project(name: str, slug: str, description: str = "", idempotency_key: str = "") -> dict:
     """Create a project owned by the authenticated database identity."""
-    return service.create_project(name, slug, description, idempotency_key or None)
+    return _invoke("create_project", lambda: service.create_project(
+        name, slug, description, idempotency_key or None
+    ))
 
 
 @mcp.tool()
 def get_project_memory(project_id: str) -> dict | None:
     """Read the authorized project's current projection and immutable event history."""
-    return service.get_project_memory(__import__("uuid").UUID(project_id))
+    return _invoke("get_project_memory", lambda: service.get_project_memory(uuid.UUID(project_id)))
 
 
 @mcp.tool()
 def create_session(project_id: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Create a session and immutable recovery snapshot."""
-    return service.create_session(__import__("uuid").UUID(project_id),
-                                  expected_sequence=expected_sequence,
-                                  idempotency_key=idempotency_key)
+    return _invoke("create_session", lambda: service.create_session(
+        uuid.UUID(project_id), expected_sequence=expected_sequence,
+        idempotency_key=idempotency_key
+    ))
+
+
+@mcp.tool()
+def recover_session(project_id: str, session_id: str) -> dict | None:
+    """Recover a session from its immutable PostgreSQL snapshot."""
+    return _invoke("recover_session", lambda: service.recover_session(
+        uuid.UUID(project_id), uuid.UUID(session_id)
+    ))
 
 
 @mcp.tool()
 def create_task(project_id: str, title: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Persist a task and its creation event."""
-    return service.create_task(__import__("uuid").UUID(project_id), title,
-                               expected_sequence=expected_sequence,
-                               idempotency_key=idempotency_key)
+    return _invoke("create_task", lambda: service.create_task(
+        uuid.UUID(project_id), title, expected_sequence=expected_sequence,
+        idempotency_key=idempotency_key
+    ))
 
 
 @mcp.tool()
 def create_decision(project_id: str, title: str, rationale: str,
                     expected_sequence: int, idempotency_key: str) -> dict:
     """Persist a proposed decision and its event."""
-    return service.create_decision(__import__("uuid").UUID(project_id), title, rationale,
-                                   expected_sequence=expected_sequence,
-                                   idempotency_key=idempotency_key)
+    return _invoke("create_decision", lambda: service.create_decision(
+        uuid.UUID(project_id), title, rationale, expected_sequence=expected_sequence,
+        idempotency_key=idempotency_key
+    ))
 
 
 @mcp.tool()
 def register_evidence(project_id: str, evidence_type: str, description: str, uri: str | None,
                       expected_sequence: int, idempotency_key: str) -> dict:
     """Register unverified evidence. Registration never implies verification."""
-    return service.register_evidence(__import__("uuid").UUID(project_id), evidence_type,
-                                     description, uri, expected_sequence=expected_sequence,
-                                     idempotency_key=idempotency_key)
+    return _invoke("register_evidence", lambda: service.register_evidence(
+        uuid.UUID(project_id), evidence_type, description, uri,
+        expected_sequence=expected_sequence, idempotency_key=idempotency_key
+    ))
 
 
 @mcp.tool()
 def verify_evidence(project_id: str, evidence_id: str, expected_sequence: int,
                     method: str, idempotency_key: str) -> dict:
     """Verify evidence through the separate verifier database identity."""
-    return service.verify_evidence(__import__("uuid").UUID(project_id),
-                                   __import__("uuid").UUID(evidence_id),
-                                   expected_sequence=expected_sequence, method=method,
-                                   idempotency_key=idempotency_key)
+    return _invoke("verify_evidence", lambda: service.verify_evidence(
+        uuid.UUID(project_id), uuid.UUID(evidence_id), expected_sequence=expected_sequence,
+        method=method, idempotency_key=idempotency_key
+    ))
 
 
 @mcp.tool()
 def start_task(project_id: str, task_id: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Start a READY task using an explicit IN_PROGRESS transition."""
-    return service.start_task(__import__("uuid").UUID(project_id),
-                              __import__("uuid").UUID(task_id),
-                              expected_sequence=expected_sequence,
-                              idempotency_key=idempotency_key)
+    return _invoke("start_task", lambda: service.start_task(
+        uuid.UUID(project_id), uuid.UUID(task_id), expected_sequence=expected_sequence,
+        idempotency_key=idempotency_key
+    ))
 
 
 @mcp.tool()
 def complete_task(project_id: str, task_id: str, evidence_id: str,
                   expected_sequence: int, idempotency_key: str) -> dict:
     """Complete a task only when verified completion-proof evidence is linked."""
-    return service.complete_task(__import__("uuid").UUID(project_id),
-                                 __import__("uuid").UUID(task_id),
-                                 __import__("uuid").UUID(evidence_id),
-                                 expected_sequence=expected_sequence,
-                                 idempotency_key=idempotency_key)
+    return _invoke("complete_task", lambda: service.complete_task(
+        uuid.UUID(project_id), uuid.UUID(task_id), uuid.UUID(evidence_id),
+        expected_sequence=expected_sequence, idempotency_key=idempotency_key
+    ))
+
+
+class BearerTokenMiddleware:
+    """Small ASGI auth boundary; compare tokens in constant time."""
+
+    def __init__(self, app: Any, token: str):
+        self.app = app
+        self._token = token.encode("utf-8")
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers", []))
+        supplied = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, _, credential = supplied.partition(" ")
+        valid = (
+            scheme.lower() == "bearer"
+            and bool(credential)
+            and hmac.compare_digest(credential.encode("utf-8"), self._token)
+        )
+        if not valid:
+            logger.warning("mcp_http_auth_rejected path=%s", scope.get("path", ""))
+            body = b'{"error":"unauthorized"}'
+            await send({
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"www-authenticate", b'Bearer realm="ai-project-manager"'),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
+def create_app() -> Any:
+    """Build the authenticated Streamable HTTP ASGI application."""
+    token = os.environ.get("PM_MCP_BEARER_TOKEN", "")
+    if len(token) < 32:
+        raise RuntimeError("PM_MCP_BEARER_TOKEN must be configured with at least 32 characters")
+    inner = mcp.streamable_http_app()
+    return BearerTokenMiddleware(inner, token)
+
+
+def main() -> None:
+    """Run the integrated server over Streamable HTTP."""
+    import uvicorn
+
+    host = os.environ.get("PM_MCP_HOST", "127.0.0.1")
+    port = int(os.environ.get("PM_MCP_PORT", "8000"))
+    uvicorn.run(create_app(), host=host, port=port, log_level=os.environ.get("LOG_LEVEL", "info"))
 
 
 if __name__ == "__main__":
-    mcp.run()
+    main()
