@@ -363,6 +363,12 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
 AS $
 BEGIN
+  -- Trusted DB administrators are the break-glass boundary; application
+  -- callers cannot mutate this table directly and future management functions
+  -- must execute with a mapped runtime session_user.
+  IF NOT pg_has_role(session_user,'pm_runtime','member') THEN
+    RETURN NEW;
+  END IF;
   IF NEW.status IS DISTINCT FROM 'ACTIVE'
      AND EXISTS (
        SELECT 1 FROM pm.projects p
