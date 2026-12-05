@@ -124,3 +124,37 @@ The PostgreSQL 16 GitHub Actions workflow runs a real MCP SDK client against
 the Streamable HTTP endpoint. It verifies authentication rejection, MCP
 initialization, tool discovery, project creation, and reading the created
 project and event back from PostgreSQL.
+
+
+## Production container and persistent storage
+
+A production-oriented Dockerfile and Compose stack are provided:
+
+- PostgreSQL 16 data persists in the `postgres_data` named volume.
+- The application runs as non-root with a read-only root filesystem and dropped Linux capabilities.
+- Database migration `0001_initial` is applied once and recorded in `public.pm_schema_migrations`.
+- Secrets are supplied as Docker secret files; no credentials belong in Git.
+- `GET /health/live` reports process liveness and `GET /health/ready` checks PostgreSQL reachability.
+- Uvicorn performs graceful shutdown; tool errors are logged and unexpected internal errors are sanitized.
+- The service uses bounded per-operation PostgreSQL connections; it does not yet use a connection pool.
+
+See [Production operations](docs/production-operations.md) and copy `.env.production.example` to an untracked `.env`. Provision the actor-bound runtime and verifier PostgreSQL LOGINs before starting the service. Compose stores data in a local named volume; it is not HA or off-site backup.
+
+## Cross-conversation project recovery
+
+The `get_project_recovery(project_id)` MCP tool returns the project identity and description, every current objective/task/decision/evidence/session projection, the complete immutable event history (including before/after state and event-chain metadata), the latest session snapshot, snapshot integrity checks, blocked tasks, and heuristic next actions. The continuation summary is generated from PostgreSQL records on each call. A session snapshot is only a checkpoint; it does not replace the event history.
+
+The current schema does not model project-level status or a first-class risk register. Recovery marks both limitations explicitly; blocked tasks are exposed as blockers. Milestones are also not yet a first-class resource.
+
+## ChatGPT Remote MCP authentication status
+
+The existing Streamable HTTP transport and MCP SDK protocol are implemented and tested. The deployment-scoped static bearer adapter remains a single-database-identity test/deployment mechanism; it is **not** a complete ChatGPT OAuth integration and must not be used as a shared multi-user credential.
+
+ChatGPT's custom remote MCP authentication requires a real OAuth 2.1/OIDC authorization server integration for protected project data: protected-resource metadata, authorization-server discovery, authorization-code + PKCE (S256), resource/audience binding, token signature/issuer/expiry/scope validation, and tool-level `securitySchemes` plus authorization challenges. The provider must also supply user-bound stable identity mapping to the database. No OAuth endpoints or fake token flow are implemented here because no identity-provider issuer, client-registration mode, callback configuration, or credentials have been supplied.
+
+Official references:
+- [Connect custom MCP servers to ChatGPT](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+- [OpenAI MCP authentication requirements](https://developers.openai.com/plugins/build/auth)
+- [OpenAI MCP server implementation guide](https://developers.openai.com/plugins/build/mcp-server)
+
+A public stable HTTPS host, domain/TLS, configured OAuth/OIDC provider, and an authorized ChatGPT workspace/account are still required before real ChatGPT connectivity can be tested.
