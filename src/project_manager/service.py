@@ -38,13 +38,17 @@ class ProjectManagerService:
         self.verifier_dsn = verifier_dsn or _secret_setting("PM_VERIFIER_DSN", self.runtime_dsn)
 
     @contextmanager
-    def _connection(self, verifier: bool = False) -> Iterator[psycopg.Connection]:
+    def _connection(
+        self, verifier: bool = False, isolation_level: str = "READ COMMITTED"
+    ) -> Iterator[psycopg.Connection]:
+        if isolation_level not in {"READ COMMITTED", "REPEATABLE READ"}:
+            raise ValueError("unsupported transaction isolation level")
         dsn = self.verifier_dsn if verifier else self.runtime_dsn
         with psycopg.connect(
             dsn, row_factory=dict_row,
             connect_timeout=int(os.environ.get("PM_DB_CONNECT_TIMEOUT", "5")),
         ) as conn:
-            conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            conn.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation_level}")
             yield conn
 
     @staticmethod
@@ -577,60 +581,47 @@ class ProjectManagerService:
             ).fetchall()
             return {"project": project, "events": events}
 
+    @staticmethod
+    def _project_overview_on_connection(
+        conn: psycopg.Connection, project_id: uuid.UUID
+    ) -> dict[str, Any] | None:
+        """Read all project-scoped projections and event history on one transaction."""
+        project = conn.execute(
+            "SELECT * FROM pm.projects WHERE id=%s", (project_id,)
+        ).fetchone()
+        if project is None:
+            return None
+        if project.get("last_event_hash") is not None:
+            project["last_event_hash"] = project["last_event_hash"].hex()
+        collections = {}
+        ordering = {
+            "objectives": "created_at,id",
+            "decisions": "created_at,id",
+            "tasks": "created_at,id",
+            "sessions": "started_at,id",
+            "evidence": "created_at,id",
+        }
+        for table, order_by in ordering.items():
+            collections[table] = conn.execute(
+                f"SELECT * FROM pm.{table} WHERE project_id=%s ORDER BY {order_by}",
+                (project_id,),
+            ).fetchall()
+        events = conn.execute(
+            """SELECT event_id,project_sequence,event_type,event_schema_version,
+                      aggregate_type,aggregate_id,aggregate_version,actor_user_id,
+                      session_id,payload,before_state,after_state,idempotency_key,
+                      correlation_id,recorded_at,
+                      encode(previous_event_hash,'hex') AS previous_event_hash,
+                      encode(event_hash,'hex') AS event_hash
+               FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
+            (project_id,),
+        ).fetchall()
+        return {"project": project, **collections, "events": events}
+
     def get_project_overview(self, project_id: uuid.UUID) -> dict[str, Any] | None:
         """Read all project-scoped projections and event history under RLS."""
         with self._connection() as conn:
-            project = conn.execute(
-                "SELECT * FROM pm.projects WHERE id=%s", (project_id,)
-            ).fetchone()
-            if project is None:
-                return None
-            if project.get("last_event_hash") is not None:
-                project["last_event_hash"] = project["last_event_hash"].hex()
-            collections = {}
-            ordering = {
-                "objectives": "created_at,id",
-                "decisions": "created_at,id",
-                "tasks": "created_at,id",
-                "sessions": "started_at,id",
-                "evidence": "created_at,id",
-            }
-            for table, order_by in ordering.items():
-                collections[table] = conn.execute(
-                    f"SELECT * FROM pm.{table} WHERE project_id=%s ORDER BY {order_by}",
-                    (project_id,),
-                ).fetchall()
-            events = conn.execute(
-                """SELECT event_id,project_sequence,event_type,event_schema_version,
-                          aggregate_type,aggregate_id,aggregate_version,actor_user_id,
-                          session_id,payload,before_state,after_state,idempotency_key,
-                          correlation_id,recorded_at,
-                          encode(previous_event_hash,'hex') AS previous_event_hash,
-                          encode(event_hash,'hex') AS event_hash
-                   FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
-                (project_id,),
-            ).fetchall()
-            return {"project": project, **collections, "events": events}
-
-    def recover_session(self, project_id: uuid.UUID, session_id: uuid.UUID) -> dict[str, Any] | None:
-        with self._connection() as conn:
-            row = conn.execute(
-                """SELECT s.id AS session_id,s.status,s.start_memory_sequence,
-                          snap.id AS snapshot_id,encode(snap.event_hash,'hex') AS event_hash,
-                          snap.state_json,encode(snap.state_sha256,'hex') AS state_sha256
-                   FROM pm.sessions s
-                   JOIN pm.memory_snapshots snap
-                     ON snap.project_id=s.project_id AND snap.id=s.context_snapshot_id
-                   WHERE s.project_id=%s AND s.id=%s""",
-                (project_id, session_id),
-            ).fetchone()
-            return row
-
-
-    def check_database(self) -> None:
-        """Fail readiness when the configured runtime database is unreachable."""
-        with self._connection() as conn:
-            conn.execute("SELECT 1").fetchone()
+            return self._project_overview_on_connection(conn, project_id)
 
     def get_project_recovery(self, project_id: uuid.UUID) -> dict[str, Any] | None:
         """Build a database-only continuation package for a fresh conversation.
@@ -640,11 +631,12 @@ class ProjectManagerService:
         for history. Risk tracking and project-level status are explicitly reported as
         unsupported because the current schema has no corresponding domain records.
         """
-        overview = self.get_project_overview(project_id)
-        if overview is None:
-            return None
-
-        with self._connection() as conn:
+        # Projections, events and the selected latest session must share one
+        # PostgreSQL MVCC snapshot; otherwise concurrent writes could mix versions.
+        with self._connection(isolation_level="REPEATABLE READ") as conn:
+            overview = self._project_overview_on_connection(conn, project_id)
+            if overview is None:
+                return None
             latest = conn.execute(
                 """SELECT s.id AS session_id,s.status,s.start_memory_sequence,
                           s.started_at,s.ended_at,snap.id AS snapshot_id,
