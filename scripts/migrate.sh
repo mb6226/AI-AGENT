@@ -79,13 +79,13 @@ if [ "$M1_APPLIED" != "t" ]; then
 SELECT pg_advisory_lock(hashtextextended('ai-project-manager:0002_tenant_foundation', 0));
 SELECT EXISTS (
   SELECT 1 FROM public.pm_schema_migrations WHERE version='0002_tenant_foundation'
-) AS m1_already_applied \\gset
-\\if :m1_already_applied
-  \\echo 'Migration 0002_tenant_foundation already recorded'
-\\else
-  \\i sql/0002_tenant_foundation.sql
-  \\echo 'Migration 0002_tenant_foundation applied and recorded'
-\\endif
+) AS m1_already_applied \gset
+\if :m1_already_applied
+  \echo 'Migration 0002_tenant_foundation already recorded'
+\else
+  \i sql/0002_tenant_foundation.sql
+  \echo 'Migration 0002_tenant_foundation applied and recorded'
+\endif
 SELECT pg_advisory_unlock(hashtextextended('ai-project-manager:0002_tenant_foundation', 0));
 PSQL_M1
 else
