@@ -52,7 +52,8 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
     )
     source = service.get_project_recovery(project_id)
     assert source is not None
-    assert len(source["events"]) == 6
+    assert len(source["events"]) == 9
+    assert len(source["task_evidence"]) == 1
     assert source["recovery"]["latest_session_snapshot_valid"] is True
 
     subprocess.run(
@@ -86,7 +87,11 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         assert [str(x["id"]) for x in recovered["tasks"]] == [task["task_id"]]
         assert [str(x["id"]) for x in recovered["decisions"]] == [decision["decision_id"]]
         assert [str(x["id"]) for x in recovered["evidence"]] == [evidence["evidence_id"]]
-        assert len(recovered["events"]) == len(source["events"]) == 6
+        assert len(recovered["events"]) == len(source["events"]) == 9
+        assert recovered["tasks"][0]["status"] == "DONE"
+        assert recovered["evidence"][0]["verification_status"] == "VERIFIED"
+        assert recovered["task_evidence"] == source["task_evidence"]
+        assert recovered["event_evidence_refs"] == source["event_evidence_refs"]
         assert [x["event_hash"] for x in recovered["events"]] == [
             x["event_hash"] for x in source["events"]
         ]
