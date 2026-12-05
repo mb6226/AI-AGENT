@@ -43,7 +43,7 @@ jobs:
           python -m pip install -e ".[test]"
       - name: Apply actual PostgreSQL migration
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/0001_migration.sql
+          sh scripts/migrate.sh
       - name: Compile application and tests
         run: python -m compileall -q src tests
       - name: Build production container
