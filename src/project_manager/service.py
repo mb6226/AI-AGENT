@@ -568,9 +568,16 @@ class ProjectManagerService:
             if project.get("last_event_hash") is not None:
                 project["last_event_hash"] = project["last_event_hash"].hex()
             collections = {}
-            for table in ("objectives", "decisions", "tasks", "sessions", "evidence"):
+            ordering = {
+                "objectives": "created_at,id",
+                "decisions": "created_at,id",
+                "tasks": "created_at,id",
+                "sessions": "started_at,id",
+                "evidence": "created_at,id",
+            }
+            for table, order_by in ordering.items():
                 collections[table] = conn.execute(
-                    f"SELECT * FROM pm.{table} WHERE project_id=%s ORDER BY created_at,id",
+                    f"SELECT * FROM pm.{table} WHERE project_id=%s ORDER BY {order_by}",
                     (project_id,),
                 ).fetchall()
             events = conn.execute(
