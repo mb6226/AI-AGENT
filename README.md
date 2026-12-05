@@ -47,3 +47,75 @@ DEC-01 through DEC-05 are intentionally preserved as unresolved. This implementa
 - Event and snapshot history is immutable at the database layer.
 - Project owner transfer is not implemented.
 - External OIDC token verification and account provisioning are deployment responsibilities and are not claimed as implemented here.
+
+## Integrated MCP Server
+
+The same backend service is exposed through the official MCP Python SDK using
+**Streamable HTTP** at `POST/GET/DELETE /mcp/`. The server is not a second
+database or a separate product: MCP tools call `ProjectManagerService`, which
+uses the existing PostgreSQL migration, RLS policies, immutable event history,
+snapshots, and idempotency implementation.
+
+### Start
+
+Install the package and configure a dedicated database LOGIN for one
+authenticated application actor:
+
+```bash
+python -m pip install -e ".[test]"
+export PM_RUNTIME_DSN='postgresql://<actor_login>:<password>@<db-host>:5432/<database>'
+export PM_VERIFIER_DSN='postgresql://<verifier_login>:<password>@<db-host>:5432/<database>'
+export PM_MCP_BEARER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export PM_MCP_HOST=127.0.0.1
+export PM_MCP_PORT=8000
+python -m project_manager.mcp_server
+```
+
+The endpoint is `http://127.0.0.1:8000/mcp/` for local testing. In a hosted
+deployment, terminate TLS at a trusted reverse proxy and expose only HTTPS.
+Never commit the bearer token or database credentials. The process refuses
+to start without a bearer token of at least 32 characters.
+
+### Identity and multi-user boundary
+
+This initial HTTP authentication adapter is a deployment-scoped bearer token
+bound to the process's configured PostgreSQL LOGIN. That LOGIN is mapped by
+`pm.database_identities` to exactly one application actor. It is intentionally
+not a shared multi-user credential and MCP arguments cannot select or spoof
+the database actor.
+
+For a multi-user hosted service, integrate an OAuth/OIDC gateway/token
+validator and route each verified subject to that subject's separately
+provisioned database identity/connection. Do not simply pass a client-supplied
+user ID or trust an unsigned header. The database remains the authority for
+project membership and operation authorization.
+
+### MCP tools
+
+The endpoint currently exposes:
+- `create_project`, `get_project_memory`
+- `create_session`, `recover_session`
+- `create_task`, `start_task`, `complete_task`
+- `create_decision`
+- `register_evidence`, `verify_evidence`
+
+Every operation delegates to the existing service and database authorization.
+The verifier operation uses the separately configured verifier LOGIN.
+
+### ChatGPT connection
+
+A reachable HTTPS deployment and ChatGPT support for adding a custom remote
+MCP connector are still required. This repository does not provision hosting,
+DNS/TLS, OAuth registration, or ChatGPT account connector settings. The
+current bearer-token adapter is suitable for controlled deployment and
+protocol integration tests; before connecting a multi-user ChatGPT surface,
+add the platform-compatible OAuth authorization flow and per-user identity
+routing described above. A successful local MCP test does not mean ChatGPT is
+already connected.
+
+### MCP verification
+
+The PostgreSQL 16 GitHub Actions workflow runs a real MCP SDK client against
+the Streamable HTTP endpoint. It verifies authentication rejection, MCP
+initialization, tool discovery, project creation, and reading the created
+project and event back from PostgreSQL.
