@@ -63,7 +63,7 @@ class ProjectManagerService:
     @staticmethod
     def _state(conn: psycopg.Connection, table: str, aggregate_id: uuid.UUID) -> dict[str, Any]:
         allowed = {
-            "projects": "memory_sequence,last_event_hash,created_at",
+            "projects": "memory_sequence,last_event_hash,created_at,tenant_id",
             "sessions": "created_at",
             "objectives": "created_at",
             "tasks": "created_at",
@@ -154,20 +154,26 @@ class ProjectManagerService:
     def create_project(
         self, name: str, slug: str, description: str = "",
         idempotency_key: str | None = None, correlation_id: uuid.UUID | None = None,
+        tenant_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         key = idempotency_key or str(uuid.uuid4())
         correlation = correlation_id or uuid.uuid4()
         request = {"name": name, "slug": slug, "description": description}
+        if tenant_id is not None:
+            request["tenant_id"] = str(tenant_id)
         with self._connection() as conn, conn.transaction():
             replay = self._idempotent(conn, "PROJECT_CREATE", key, request)
             if replay is not None:
                 return replay
             actor = self._actor(conn)
+            tenant = conn.execute(
+                "SELECT pm.resolve_actor_tenant(%s) AS tenant_id", (tenant_id,)
+            ).fetchone()["tenant_id"]
             project_id = uuid.uuid4()
             conn.execute(
-                """INSERT INTO pm.projects(id,name,slug,description,owner_user_id)
-                   VALUES(%s,%s,%s,%s,%s)""",
-                (project_id, name, slug, description, actor),
+                """INSERT INTO pm.projects(id,name,slug,description,owner_user_id,tenant_id)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (project_id, name, slug, description, actor, tenant),
             )
             conn.execute("SELECT pm.create_initial_owner_membership(%s)", (project_id,))
             after = self._state(conn, "projects", project_id)
