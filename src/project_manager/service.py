@@ -388,6 +388,47 @@ class ProjectManagerService:
                            event["event_id"], response)
             return response
 
+    def create_objective(
+        self, project_id: uuid.UUID, title: str, description: str = "", *,
+        expected_sequence: int, idempotency_key: str,
+        correlation_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        correlation = correlation_id or uuid.uuid4()
+        request = {"project_id": str(project_id), "title": title,
+                   "description": description, "expected_sequence": expected_sequence}
+        with self._connection() as conn, conn.transaction():
+            replay = self._idempotent(conn, "OBJECTIVE_CREATE", idempotency_key, request)
+            if replay is not None:
+                return replay
+            actor = self._actor(conn)
+            project = conn.execute("SELECT * FROM pm.projects WHERE id=%s FOR UPDATE",
+                                   (project_id,)).fetchone()
+            if project is None:
+                raise LookupError("project not found or not authorized")
+            if project["memory_sequence"] != expected_sequence:
+                raise ValueError("stale project sequence")
+            objective_id = uuid.uuid4()
+            conn.execute(
+                """INSERT INTO pm.objectives(
+                     id,project_id,title,description,status,version,created_by
+                   ) VALUES(%s,%s,%s,%s,'OPEN',1,%s)""",
+                (objective_id, project_id, title, description, actor),
+            )
+            after = self._state(conn, "objectives", objective_id)
+            event = self._event(
+                conn, project_id=project_id, event_type="OBJECTIVE_CREATED",
+                aggregate_type="OBJECTIVE", aggregate_id=objective_id,
+                aggregate_version=1, actor_id=actor, expected_sequence=expected_sequence,
+                after_state=after, before_state=None,
+                idempotency_key=f"OBJECTIVE_CREATE:{idempotency_key}",
+                correlation_id=correlation,
+            )
+            response = {"objective_id": str(objective_id), "event_id": str(event["event_id"]),
+                        "project_sequence": event["project_sequence"], "version": 1}
+            self._complete(conn, "OBJECTIVE_CREATE", idempotency_key, project_id,
+                           event["event_id"], response)
+            return response
+
     def create_session(
         self, project_id: uuid.UUID, *, expected_sequence: int,
         idempotency_key: str, correlation_id: uuid.UUID | None = None,
@@ -515,6 +556,31 @@ class ProjectManagerService:
                 (project_id,),
             ).fetchall()
             return {"project": project, "events": events}
+
+    def get_project_overview(self, project_id: uuid.UUID) -> dict[str, Any] | None:
+        """Read all project-scoped projections and event history under RLS."""
+        with self._connection() as conn:
+            project = conn.execute(
+                "SELECT * FROM pm.projects WHERE id=%s", (project_id,)
+            ).fetchone()
+            if project is None:
+                return None
+            if project.get("last_event_hash") is not None:
+                project["last_event_hash"] = project["last_event_hash"].hex()
+            collections = {}
+            for table in ("objectives", "decisions", "tasks", "sessions", "evidence"):
+                collections[table] = conn.execute(
+                    f"SELECT * FROM pm.{table} WHERE project_id=%s ORDER BY created_at,id",
+                    (project_id,),
+                ).fetchall()
+            events = conn.execute(
+                """SELECT event_id,project_sequence,event_type,aggregate_type,aggregate_id,
+                          aggregate_version,actor_user_id,payload,after_state,
+                          encode(event_hash,'hex') AS event_hash,recorded_at
+                   FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
+                (project_id,),
+            ).fetchall()
+            return {"project": project, **collections, "events": events}
 
     def recover_session(self, project_id: uuid.UUID, session_id: uuid.UUID) -> dict[str, Any] | None:
         with self._connection() as conn:
