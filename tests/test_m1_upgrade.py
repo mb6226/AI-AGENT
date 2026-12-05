@@ -8,6 +8,8 @@ import uuid
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg import sql
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from project_manager import ProjectManagerService
 
@@ -71,7 +73,7 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
 
     try:
         _psql(db_admin, ROOT / "sql" / "0001_migration.sql")
-        with psycopg.connect(db_admin) as conn:
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
             conn.execute(
                 """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
                    VALUES(%s,'https://m1-upgrade.invalid','legacy-owner')""",
@@ -92,12 +94,30 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
             )
 
         legacy = ProjectManagerService(runtime_dsn=runtime_dsn, verifier_dsn=verifier_dsn)
-        created = legacy.create_project(
-            "Legacy project", "legacy-" + uuid.uuid4().hex[:12],
-            "Must retain all immutable history",
-            "legacy-project-" + uuid.uuid4().hex,
-        )
-        project_id = uuid.UUID(created["project_id"])
+        project_id = uuid.uuid4()
+        with psycopg.connect(runtime_dsn, row_factory=dict_row) as conn:
+            actor = conn.execute("SELECT pm.require_runtime_identity() AS actor").fetchone()["actor"]
+            conn.execute(
+                """INSERT INTO pm.projects(id,name,slug,description,owner_user_id)
+                   VALUES(%s,'Legacy project',%s,'Must retain all immutable history',%s)""",
+                (project_id, "legacy-" + uuid.uuid4().hex[:12], actor),
+            )
+            conn.execute("SELECT pm.create_initial_owner_membership(%s)", (project_id,))
+            after_state = conn.execute(
+                """SELECT to_jsonb(p)-ARRAY['memory_sequence','last_event_hash','created_at'] AS state
+                     FROM pm.projects p WHERE id=%s""",
+                (project_id,),
+            ).fetchone()["state"]
+            conn.execute(
+                """INSERT INTO pm.memory_events(
+                     event_id,project_id,event_type,aggregate_type,aggregate_id,
+                     aggregate_version,event_index,actor_user_id,payload,before_state,
+                     after_state,idempotency_key,correlation_id,event_hash
+                   ) VALUES(%s,%s,'PROJECT_CREATED','PROJECT',%s,1,1,%s,%s,NULL,%s,%s,%s,%s)""",
+                (uuid.uuid4(), project_id, project_id, actor,
+                 Jsonb({"expected_project_sequence": 0}), Jsonb(after_state),
+                 "PROJECT_CREATE:legacy-" + uuid.uuid4().hex, uuid.uuid4(), bytes(32)),
+            )
         objective = legacy.create_objective(
             project_id, "Legacy objective", "Historical objective",
             expected_sequence=1, idempotency_key="legacy-objective-" + uuid.uuid4().hex,
@@ -183,7 +203,7 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
         )
         _psql(restored_admin, ROOT / "sql" / "0002_tenant_foundation.sql")
         assert _event_integrity(restored_admin, project_id) == before_events
-        with psycopg.connect(restored_admin) as conn:
+        with psycopg.connect(restored_admin, row_factory=dict_row) as conn:
             restored_project = conn.execute(
                 "SELECT id,owner_user_id,tenant_id FROM pm.projects WHERE id=%s",
                 (project_id,),
