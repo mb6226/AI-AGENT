@@ -417,6 +417,22 @@ DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION pm.validate_tenant_owner_final();
 
 -- Append-only audit records for membership and tenant lifecycle mutations.
+CREATE FUNCTION pm.touch_tenant_updated_at()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,pm,pg_temp
+AS $
+BEGIN
+  NEW.updated_at:=clock_timestamp();
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER trg_tenants_touch_updated_at
+BEFORE UPDATE ON pm.tenants
+FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+CREATE TRIGGER trg_tenant_memberships_touch_updated_at
+BEFORE UPDATE ON pm.tenant_memberships
+FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+
 CREATE FUNCTION pm.record_tenant_audit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
@@ -434,7 +450,8 @@ BEGIN
   ELSIF TG_TABLE_NAME='tenant_memberships' THEN
     v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
     v_subject:=COALESCE(NEW.user_id,OLD.user_id);
-    v_actor:=COALESCE(NEW.revoked_by,NEW.created_by,OLD.revoked_by,OLD.created_by);
+    v_actor:=COALESCE(NEW.updated_by,NEW.revoked_by,NEW.created_by,
+                      OLD.updated_by,OLD.revoked_by,OLD.created_by);
     v_details:=jsonb_build_object('role',COALESCE(NEW.role,OLD.role),
       'status',COALESCE(NEW.status,OLD.status));
   ELSE
@@ -467,7 +484,7 @@ BEGIN
 END $$;
 
 CREATE TRIGGER trg_tenant_audit
-AFTER UPDATE ON pm.tenants
+AFTER INSERT OR UPDATE ON pm.tenants
 FOR EACH ROW EXECUTE FUNCTION pm.record_tenant_audit();
 CREATE TRIGGER trg_tenant_membership_audit
 AFTER INSERT OR UPDATE OR DELETE ON pm.tenant_memberships
