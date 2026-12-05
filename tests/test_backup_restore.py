@@ -7,6 +7,7 @@ from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from project_manager import ProjectManagerService
@@ -67,7 +68,7 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
     )
     source = service.get_project_recovery(project_id)
     assert source is not None
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         source_counts = {
             table: conn.execute(
                 sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
@@ -122,7 +123,7 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         )
         recovered = restored_service.get_project_recovery(project_id)
         assert recovered is not None
-        with psycopg.connect(restore_dsn) as conn:
+        with psycopg.connect(restore_dsn, row_factory=dict_row) as conn:
             restored_counts = {
                 table: conn.execute(
                     sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
