@@ -724,13 +724,15 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
 
-    IF TG_TABLE_NAME='decisions'
-       AND TG_OP='UPDATE'
-       AND NEW.status='APPROVED'
-       AND OLD.status<>'APPROVED'
-       AND NOT pm.has_project_role(v_project,v_actor,ARRAY['OWNER']) THEN
-        RAISE EXCEPTION 'ONLY_PROJECT_OWNER_CAN_APPROVE_DECISIONS'
-            USING ERRCODE='42501';
+    -- Keep record-field access inside a table-specific branch. PL/pgSQL
+    -- must not evaluate NEW.status for trigger rows from other tables.
+    IF TG_TABLE_NAME='decisions' AND TG_OP='UPDATE' THEN
+        IF NEW.status='APPROVED'
+           AND OLD.status<>'APPROVED'
+           AND NOT pm.has_project_role(v_project,v_actor,ARRAY['OWNER']) THEN
+            RAISE EXCEPTION 'ONLY_PROJECT_OWNER_CAN_APPROVE_DECISIONS'
+                USING ERRCODE='42501';
+        END IF;
     END IF;
 
     RETURN CASE WHEN TG_OP='DELETE' THEN OLD ELSE NEW END;
