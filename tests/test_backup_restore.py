@@ -56,13 +56,12 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
     assert source["recovery"]["latest_session_snapshot_valid"] is True
 
     subprocess.run(
-        ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
+        ["pg_dump", "--format=custom",
          "--file", str(backup_path), admin_dsn],
         check=True, capture_output=True, text=True, timeout=60,
     )
     assert backup_path.is_file() and backup_path.stat().st_size > 0
 
-    admin = conninfo_to_dict(admin_dsn)
     with psycopg.connect(admin_dsn, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(restored_db)))
     restore_dsn = make_conninfo(admin_dsn, dbname=restored_db)
@@ -70,7 +69,7 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         # Keep the test explicit that the restore is isolated from the source DB.
         assert conninfo_to_dict(restore_dsn)["dbname"] == restored_db
         subprocess.run(
-            ["pg_restore", "--no-owner", "--no-acl", "--exit-on-error",
+            ["pg_restore", "--exit-on-error",
              "--dbname", restore_dsn, str(backup_path)],
             check=True, capture_output=True, text=True, timeout=120,
         )
