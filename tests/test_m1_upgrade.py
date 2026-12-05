@@ -6,6 +6,7 @@ import subprocess
 import uuid
 
 import psycopg
+import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg import sql
 from psycopg.rows import dict_row
