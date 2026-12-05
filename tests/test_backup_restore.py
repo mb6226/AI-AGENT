@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import uuid
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from project_manager import ProjectManagerService
+
+
+def test_pg_dump_restore_preserves_project_history_and_session_recovery(
+    provision_test_identities, tmp_path: Path
+):
+    """Round-trip a complete project through pg_dump/pg_restore into another DB."""
+    admin_dsn = os.environ["DATABASE_URL"]
+    runtime_dsn = os.environ["PM_RUNTIME_DSN"]
+    verifier_dsn = os.environ["PM_VERIFIER_DSN"]
+    restored_db = "pm_restore_" + uuid.uuid4().hex[:16]
+    backup_path = tmp_path / "project-manager.dump"
+
+    service = ProjectManagerService()
+    project = service.create_project(
+        "Backup restore acceptance",
+        "restore-" + uuid.uuid4().hex[:12],
+        "The source project must survive a custom-format backup and isolated restore",
+        "restore-project-" + uuid.uuid4().hex,
+    )
+    project_id = uuid.UUID(project["project_id"])
+    objective = service.create_objective(
+        project_id, "Preserve all memory", "Restore projections and event chain",
+        expected_sequence=1, idempotency_key="restore-objective-" + uuid.uuid4().hex,
+    )
+    task = service.create_task(
+        project_id, "Validate restored task", expected_sequence=2,
+        idempotency_key="restore-task-" + uuid.uuid4().hex,
+    )
+    decision = service.create_decision(
+        project_id, "Keep PostgreSQL authoritative", "Snapshots do not replace events",
+        expected_sequence=3, idempotency_key="restore-decision-" + uuid.uuid4().hex,
+    )
+    evidence = service.register_evidence(
+        project_id, "REFERENCE", "Backup acceptance evidence", None,
+        expected_sequence=4, idempotency_key="restore-evidence-" + uuid.uuid4().hex,
+    )
+    session = service.create_session(
+        project_id, expected_sequence=5,
+        idempotency_key="restore-session-" + uuid.uuid4().hex,
+    )
+    source = service.get_project_recovery(project_id)
+    assert source is not None
+    assert len(source["events"]) == 6
+    assert source["recovery"]["latest_session_snapshot_valid"] is True
+
+    subprocess.run(
+        ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
+         "--file", str(backup_path), admin_dsn],
+        check=True, capture_output=True, text=True, timeout=60,
+    )
+    assert backup_path.is_file() and backup_path.stat().st_size > 0
+
+    admin = conninfo_to_dict(admin_dsn)
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(restored_db)))
+    restore_dsn = make_conninfo(admin_dsn, dbname=restored_db)
+    try:
+        # Keep the test explicit that the restore is isolated from the source DB.
+        assert conninfo_to_dict(restore_dsn)["dbname"] == restored_db
+        subprocess.run(
+            ["pg_restore", "--no-owner", "--no-acl", "--exit-on-error",
+             "--dbname", restore_dsn, str(backup_path)],
+            check=True, capture_output=True, text=True, timeout=120,
+        )
+        restored_runtime = make_conninfo(runtime_dsn, dbname=restored_db)
+        restored_verifier = make_conninfo(verifier_dsn, dbname=restored_db)
+        restored_service = ProjectManagerService(
+            runtime_dsn=restored_runtime, verifier_dsn=restored_verifier
+        )
+        recovered = restored_service.get_project_recovery(project_id)
+        assert recovered is not None
+        assert recovered["project"]["name"] == source["project"]["name"]
+        assert recovered["project"]["description"] == source["project"]["description"]
+        assert [x["id"] for x in recovered["objectives"]] == [objective["objective_id"]]
+        assert [x["id"] for x in recovered["tasks"]] == [task["task_id"]]
+        assert [x["id"] for x in recovered["decisions"]] == [decision["decision_id"]]
+        assert [x["id"] for x in recovered["evidence"]] == [evidence["evidence_id"]]
+        assert len(recovered["events"]) == len(source["events"]) == 6
+        assert [x["event_hash"] for x in recovered["events"]] == [
+            x["event_hash"] for x in source["events"]
+        ]
+        assert [x["previous_event_hash"] for x in recovered["events"]] == [
+            x["previous_event_hash"] for x in source["events"]
+        ]
+        assert recovered["recovery"]["latest_session"]["session_id"] == session["session_id"]
+        assert recovered["recovery"]["latest_session"]["snapshot_id"] == session["snapshot_id"]
+        assert recovered["recovery"]["latest_session_snapshot_valid"] is True
+        assert recovered["continuation_summary"] == source["continuation_summary"]
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    sql.Identifier(restored_db)
+                )
+            )
