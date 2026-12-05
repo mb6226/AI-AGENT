@@ -7,7 +7,7 @@
 ## 1. Decision governance
 
 - **RECOMMENDED:** architecture team proposal.
-- **APPROVED:** only when the product owner explicitly records approval. None is assigned here.
+- **APPROVED:** only when the product owner explicitly records approval. Model C and the exact core principles in Section 1.1 are approved; other recommendations are not.
 - **REJECTED:** option prohibited by an explicit security invariant or this recommendation.
 - **UNRESOLVED:** owner decision or evidence still required.
 - **VERIFIED:** repository fact, not approval.
@@ -27,9 +27,9 @@ The product owner explicitly approved these implementation invariants:
 
 The approval also authorizes the Tenant, Tenant Membership, Project ownership and Project Membership schema and RLS foundation described by M1. It does **not** approve provider selection, OAuth, invitations, owner-transfer workflows, independent Evidence Reviewer governance, billing, hosting or any other unlisted recommendation. Those remain RECOMMENDED or UNRESOLVED.
 
-## 2. Recommended product model
+## 2. Approved product model and supporting recommendations
 
-**APPROVED: B2B multi-tenant SaaS (Model C)**, with tenant-owned project resources and explicit project membership. This approval does not approve every supporting recommendation in this document.
+**APPROVED: B2B multi-tenant SaaS (Model C)**, with tenant-owned project resources and explicit project membership. Only the principles explicitly listed in Section 1.1 are approved. Supporting details below that are not repeated in Section 1.1 remain RECOMMENDED, not approved.
 
 ### Tenant and user model
 1. A tenant is a customer organization/workspace and durable owner of its projects and tenant data.
