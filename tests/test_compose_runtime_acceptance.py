@@ -178,6 +178,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             assert ledger.stdout.strip() == "1", "migration ledger does not contain exactly one applied migration"
 
             provision_sql = f"""
+            BEGIN;
             CREATE ROLE pm_runtime_ci LOGIN PASSWORD '{runtime_password}' IN ROLE pm_runtime;
             CREATE ROLE pm_verifier_ci LOGIN PASSWORD '{verifier_password}' IN ROLE pm_verifier;
             CREATE ROLE pm_runtime_other_ci LOGIN PASSWORD '{outsider_password}' IN ROLE pm_runtime;
@@ -196,6 +197,22 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             )
             INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
             SELECT 'pm_runtime_other_ci',id,'RUNTIME' FROM outsider;
+            DO $
+            DECLARE v_tenant uuid; v_owner uuid; v_outsider uuid;
+            BEGIN
+              SELECT user_id INTO v_owner FROM pm.database_identities
+               WHERE database_role='pm_runtime_ci';
+              SELECT user_id INTO v_outsider FROM pm.database_identities
+               WHERE database_role='pm_runtime_other_ci';
+              INSERT INTO pm.tenants(id,name,slug,status,created_by,updated_by)
+              VALUES(gen_random_uuid(),'Compose Acceptance Tenant',
+                'compose-'||substr(replace(gen_random_uuid()::text,'-',''),1,12),
+                'ACTIVE',v_owner,v_owner) RETURNING id INTO v_tenant;
+              INSERT INTO pm.tenant_memberships(tenant_id,user_id,role,status,created_by)
+              VALUES(v_tenant,v_owner,'TENANT_OWNER','ACTIVE',v_owner),
+                    (v_tenant,v_outsider,'TENANT_ADMIN','ACTIVE',v_owner);
+            END $;
+            COMMIT;
             """
             compose(
                 "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1",
