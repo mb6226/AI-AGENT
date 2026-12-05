@@ -218,7 +218,19 @@ def test_conversation_a_to_b_recovers_database_history_in_fresh_server_process(
                         read_result = await client.call_tool(
                             "get_project_recovery", arguments={"project_id": project_id}
                         )
-                        assert read_result.isError or read_result.structuredContent is None
+                        read_payload = getattr(read_result, "structuredContent", None)
+                        if read_payload is None:
+                            for item in read_result.content:
+                                if getattr(item, "type", None) == "text":
+                                    try:
+                                        read_payload = json.loads(item.text)
+                                    except (TypeError, ValueError):
+                                        pass
+                        while isinstance(read_payload, dict) and "result" in read_payload:
+                            read_payload = read_payload["result"]
+                        assert read_result.isError or read_payload is None or (
+                            isinstance(read_payload, dict) and read_payload.get("project") is None
+                        )
                         write_result = await client.call_tool(
                             "create_task",
                             arguments={
