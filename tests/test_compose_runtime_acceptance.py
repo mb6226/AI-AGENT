@@ -85,10 +85,12 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
     secret_values = [token, postgres_password, runtime_password, verifier_password, outsider_password]
 
     def record(label: str, output: str):
+        safe_label = label
         safe = output
         for secret in secret_values:
+            safe_label = safe_label.replace(secret, "[REDACTED]")
             safe = safe.replace(secret, "[REDACTED]")
-        log.write(f"\n===== {label} =====\n{safe}\n")
+        log.write(f"\n===== {safe_label} =====\n{safe}\n")
         log.flush()
 
     with tempfile.TemporaryDirectory(prefix="pm-compose-secrets-") as secret_dir:
@@ -419,6 +421,10 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
                 "restored_state": restored_state,
                 "named_volume": volume_name,
             }, indent=2))
+            log.flush()
+            log_contents = log_path.read_text(encoding="utf-8")
+            for secret in secret_values:
+                assert secret not in log_contents, "CI acceptance log contains a credential"
         finally:
             # Always clean only this isolated Compose project and its volume.
             # No shared/default project or production volume is touched.
