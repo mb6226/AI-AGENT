@@ -168,6 +168,8 @@ def test_conversation_a_to_b_recovers_database_history_in_fresh_server_process(
         assert recovery["evidence"][0]["verification_status"] == "UNVERIFIED"
         assert len(recovery["events"]) == 6
         assert recovery["recovery"]["history"]["complete_event_history_included"] is True
+        assert recovery["recovery"]["history"]["integrity"]["valid"] is True
+        assert recovery["recovery"]["history"]["integrity"]["hash_chain_links_valid"] is True
         assert recovery["recovery"]["history"]["latest_project_sequence"] == 6
         assert recovery["recovery"]["latest_session"]["session_id"] == session_id
         assert recovery["recovery"]["latest_session_snapshot_valid"] is True
