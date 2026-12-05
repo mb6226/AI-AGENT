@@ -343,9 +343,15 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             )
             assert missing.returncode != 0, "backup wrapper accepted missing configuration"
             invalid_secret = "invalid-config-password-" + uuid.uuid4().hex
+            secret_values.append(invalid_secret)
+            invalid_dsn_file = backup_dir / "invalid_dsn"
+            invalid_dsn_file.write_text(
+                f"postgresql://user:{invalid_secret}@invalid.invalid:5432/db", encoding="utf-8"
+            )
+            invalid_dsn_file.chmod(0o444)
             invalid = compose(
-                "run", "--rm", "--no-deps", "-e", "DATABASE_URL_FILE=",
-                "-e", f"DATABASE_URL=postgresql://user:{invalid_secret}@invalid.invalid:5432/db",
+                "run", "--rm", "--no-deps", "-v", f"{backup_dir}:/backup-out",
+                "-e", "DATABASE_URL_FILE=/backup-out/invalid_dsn",
                 "migrate", "sh", "scripts/backup.sh", "/tmp/invalid.dump",
                 check=False, timeout=60,
             )
