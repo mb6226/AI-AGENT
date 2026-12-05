@@ -23,7 +23,7 @@ CREATE TABLE pm.tenants (
   name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 200),
   slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,79}$'),
   status text NOT NULL DEFAULT 'ACTIVE'
-    CHECK (status IN ('ACTIVE','SUSPENDED','DELETED')),
+    CHECK (status IN ('ACTIVE','SUSPENDED','DELETION_PENDING','DELETED','TOMBSTONED')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
