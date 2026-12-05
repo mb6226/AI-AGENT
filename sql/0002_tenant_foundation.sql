@@ -389,10 +389,22 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
 AS $$
 BEGIN
-  -- Trusted DB administrators are the break-glass boundary; application
-  -- callers cannot mutate this table directly and future management functions
-  -- must execute with a mapped runtime session_user.
-  IF NOT pg_has_role(session_user,'pm_runtime','member') THEN
+  IF TG_OP='DELETE' THEN
+    RAISE EXCEPTION 'TENANT_MEMBERSHIP_HARD_DELETE_PROHIBITED'
+      USING ERRCODE='42501';
+  END IF;
+  -- Use catalog membership rather than pg_has_role: PostgreSQL superusers
+  -- implicitly pass pg_has_role checks but are not application identities.
+  IF NOT EXISTS (
+    WITH RECURSIVE runtime_members(oid) AS (
+      SELECT oid FROM pg_roles WHERE rolname='pm_runtime'
+      UNION
+      SELECT am.member FROM pg_auth_members am
+        JOIN runtime_members rm ON am.roleid=rm.oid
+    )
+    SELECT 1 FROM runtime_members
+     WHERE oid=(SELECT oid FROM pg_roles WHERE rolname=session_user)
+  ) THEN
     RETURN NEW;
   END IF;
   IF NEW.status IS DISTINCT FROM 'ACTIVE'
@@ -603,6 +615,12 @@ USING ((owner_user_id=pm.authenticated_actor()
         AND pm.is_active_tenant_member(tenant_id))
        OR pm.has_project_role(id,pm.authenticated_actor(),
                               ARRAY['OWNER','EDITOR','VIEWER']));
+-- Tenant administrators may inspect only the minimal Project owner metadata
+-- inside this non-login SECURITY DEFINER boundary to prevent revoking a
+-- tenant member who still owns a Project. This is not a content-access policy.
+CREATE POLICY projects_function_tenant_admin_guard ON pm.projects
+FOR SELECT TO pm_migrator
+USING (pm.has_tenant_role(tenant_id,ARRAY['TENANT_OWNER','TENANT_ADMIN']));
 CREATE POLICY projects_owner_insert ON pm.projects
 FOR INSERT TO pm_runtime,pm_migrator
 WITH CHECK (owner_user_id=pm.require_runtime_identity()
