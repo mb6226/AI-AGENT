@@ -1,1074 +1,1950 @@
-# Independent Adversarial Architecture Review
-## AI Project Manager
+# Persistent Project Memory and Cross-Conversation Continuity Architecture
 
-**Review type:** Independent principal-engineer design review  
-**Review posture:** Adversarial; failure-oriented  
-**Scope:** Project Charter v0.1, Proposed Technical Architecture v0.1, Corrected Technical Architecture v0.2, and the focused technical correction described in the latest conversation  
-**Review status:** DESIGN REVIEW — NOT IMPLEMENTATION VERIFICATION  
-**Overall verdict:** NOT READY FOR IMPLEMENTATION OF THE FULL PROPOSED VERTICAL SLICE  
-**Production readiness:** NOT READY  
-**Restricted POC readiness:** CONDITIONALLY NOT READY — minimum design corrections required first
+**Product:** AI Project Manager  
+**Architecture status:** PROPOSED — NOT APPROVED  
+**Document type:** Architecture Extension to Corrected Technical Architecture v0.2  
+**Priority:** CORE PRODUCT CAPABILITY — MANDATORY  
+**Implementation status:** NOT VERIFIED  
+**External modifications:** None
 
 ---
 
-# A. Independent Verdict and Numerical Score
+# 1. Executive Architecture Decision
 
-## A1. Overall score
+Persistent Project Memory shall be implemented as an explicit, durable, independently retrievable subsystem.
 
-| Area | Score | Assessment |
-|---|---:|---|
-| Product and governance model | 7/10 | Clear principles, but owner decisions remain open |
-| Append-only and audit integrity | 4/10 | Immutable records and mutable lifecycle state are not separated consistently |
-| Database integrity | 4/10 | Composite-FK strategy is directionally correct, but the complete relationship inventory and deletion model are not proven |
-| Agent contracts and authorization | 5/10 | Strict schemas are proposed, but semantic validation and runtime authorization remain separate unresolved mechanisms |
-| Concurrency and distributed execution | 4/10 | Fencing and approval protocols are described, but important races remain at database and external-provider boundaries |
-| Scheduling correctness | 6/10 | Dependency equations are correct; production calendar semantics and solver implementation are incomplete |
-| Historical reconstruction | 4/10 | Bitemporal concepts exist, but timestamp cutoffs and cross-aggregate snapshot consistency remain underspecified |
-| POC scope and testability | 4/10 | The proposed vertical slice combines too many independent guarantees before the foundational ones are proven |
+The AI model's implicit memory, previous conversation context, prompt instructions, and generated summaries shall never be treated as authoritative persistent project storage.
 
-**Overall architecture score: 43/100.**
+The system must be able to:
 
-This is a design-quality assessment, not a measured implementation-quality score. The score reflects the architecture as evidenced by the available documents and conversation. It is not a probability that the product will succeed.
+1. Identify a project independently of the current conversation.
+2. Retrieve its latest authoritative state.
+3. Reconstruct the relevant history.
+4. distinguish current decisions from rejected and superseded decisions.
+5. Recover tasks, milestones, blockers, risks, evidence, and reports.
+6. Resume work without requiring the user to repeat previous project history.
+7. Detect missing, stale, contradictory, or corrupted memory.
+8. Record new project information without silently overwriting historical records.
+9. Explain which source supports every important recovered fact.
+10. Report honestly when continuity cannot be established.
 
-## A2. Direct verdict
+## 1.1 Core architectural rule
 
-**The architecture is not yet genuinely ready for the proposed restricted POC.**
+**The project memory repository is the authoritative persistent record of project state.**
 
-The problem is not that every architectural idea is wrong. Several important directions are sound:
+The AI model is a consumer and processor of that record. It is not the record itself.
 
-- project-scoped composite foreign keys;
-- aggregate transition versioning;
-- immutable domain events;
-- worker fencing tokens;
-- approval binding to a specific external-operation payload;
-- evidence-linked health assessments;
-- bitemporal reconstruction;
-- explicit scheduling constraints.
+A conversation is a temporary working session.
 
-However, these are currently a mixture of proposed mechanisms, incomplete protocols, and assumptions about database or provider behavior.
+A project persists independently of any conversation.
 
-The most serious remaining issue is that the architecture sometimes treats a local database guarantee as though it also guarantees a distributed external outcome. It does not.
+## 1.2 Required architecture
 
-A fencing token can protect a database write if every write path validates it atomically. It cannot independently prevent an already-running process from sending a request to GitHub.
+The memory subsystem consists of:
 
-An approval can be consumed atomically with a dispatch intent. That does not make the external request exactly-once.
+- Project Identity Registry
+- Persistent Memory Repository
+- Immutable Memory Event Store
+- Current Project Snapshot
+- Structured Project Registers
+- Evidence and Artifact Registry
+- Conversation Session Archive
+- Search and Retrieval Service
+- Memory Integrity Validator
+- Session Initialization Protocol
+- Session Update and Recovery Protocol
+- Memory Synchronization Controller
 
-An append-only event table can preserve history. It does not make mutable approval, health, evidence, or operation records historically reconstructable unless their state changes are also recorded and their current projections are separated from the immutable history.
-
-These are fundamental design distinctions. They should be resolved before implementing the larger vertical slice.
-
----
-
-# B. Critical Defects That Remain Unresolved
-
-## CRIT-01 — Append-only history is not consistently separated from mutable operational state
-
-**Severity:** CRITICAL  
-**Status:** PROPOSED / INCOMPLETE
-
-The architecture describes immutable history while also requiring lifecycle changes to records such as:
-
-- health overrides;
-- approvals;
-- external operations;
-- outbox delivery records;
-- evidence status;
-- report generation state;
-- worker execution state.
-
-A record cannot simultaneously be an immutable historical fact and a mutable representation of its current lifecycle unless the architecture explicitly separates the two.
-
-For example, an approval may transition through:
-
-`PENDING → APPROVED → CONSUMED`
-
-If the approval row is updated in place, the original approval state and the exact transition history are not inherently preserved.
-
-The same issue applies to an external operation that changes from `AUTHORIZED` to `EXECUTING`, then `UNVERIFIED`, and finally `SUCCEEDED`.
-
-### Required correction
-
-Use two distinct models:
-
-1. **Immutable records:** original decisions, commands, events, evidence versions, operation intents, and state-transition history.
-2. **Mutable projections:** current status, current lease, current effective health, current delivery state, and current operation state.
-
-Recommended treatment:
-
-| Domain | Immutable history | Mutable projection |
-|---|---|---|
-| Health | Assessment records, override commands, override events | Effective health status |
-| Approval | Approval decision and approval lifecycle events | Current approval state |
-| Domain events | Original event payload and metadata | Aggregate state projection |
-| Evidence | Original evidence content/version and supersession events | Current evidence usability |
-| Reports | Report snapshot and its input watermark | Generation job status |
-| External operations | Operation intent and immutable attempts | Current operation status |
-| Outbox | Immutable message identity and payload | Delivery/retry status |
-| Worker execution | Attempt history and fencing-token changes | Current lease and execution status |
-
-Do not update or delete the historical records to represent later state.
-
-### Acceptance evidence
-
-A test must:
-
-1. Create an approval.
-2. Approve it.
-3. Consume it.
-4. Revoke or expire a separate approval.
-5. Query the original approval history.
-6. Reconstruct the state at each transition.
-7. Demonstrate that no historical record was overwritten.
-
-The same principle must be tested for health overrides, evidence supersession, external operations, and report snapshots.
+The memory subsystem must be independently retrievable before any project-related work begins.
 
 ---
 
-## CRIT-02 — Event ordering is not yet a complete historical consistency protocol
+# 2. Memory Architecture and Storage Boundaries
 
-**Severity:** CRITICAL  
-**Status:** PROPOSED / INCOMPLETE
+Not every piece of information belongs in the same storage format.
 
-The corrected event model proposes:
+The architecture uses four primary storage categories.
 
-- aggregate version;
-- event index;
-- global commit position;
-- event ordinal;
-- recorded timestamp;
-- valid timestamp.
+## 2.1 Category A — Structured authoritative project state
 
-This is a reasonable foundation, but a global position alone does not solve all historical consistency problems.
+This category contains information that must be directly queryable and machine-verifiable.
 
-### Problem 1: A timestamp is not a reliable commit-order watermark
+Examples:
 
-A transaction may record a timestamp before it commits.
+- Project identity
+- Project configuration
+- Objectives
+- Scope and exclusions
+- Constraints
+- Decisions
+- Tasks
+- Milestones
+- Dependencies
+- Ownership
+- Risks
+- Issues
+- Blockers
+- Current status
+- Baselines
+- Active approvals
+- Project membership and permissions
 
-Another transaction may commit first or later, depending on locking and transaction duration.
+Storage format:
 
-Consequently, a query such as:
+- JSON or relational records
+- Explicit identifiers
+- Version numbers
+- Controlled status values
+- Typed relationships
+- Validation rules
 
-`WHERE recorded_at <= :historical_time`
+Structured records are authoritative for current project state.
 
-does not necessarily mean:
+A generated narrative summary cannot replace them.
 
-“Include exactly the facts that were committed and visible at that historical time.”
+## 2.2 Category B — Immutable historical records
 
-A transaction could have assigned an earlier timestamp but committed after the requested cutoff.
+This category contains facts about what happened.
 
-### Problem 2: A global position is not automatically a consistent project snapshot
+Examples:
 
-A project report may read:
+- A decision was approved.
+- A decision was rejected.
+- A task changed from IN_PROGRESS to DONE.
+- A task was reopened.
+- A test failed.
+- A test subsequently passed.
+- A blocker was created.
+- A blocker was resolved.
+- A decision was superseded.
+- A scope change was accepted.
+- An assessment was overridden.
+- An external operation was attempted.
 
-- project state;
+Historical records are append-only.
+
+Corrections create new records that explicitly supersede or correct previous records.
+
+Historical records are not silently edited or deleted to represent a new state.
+
+## 2.3 Category C — Searchable knowledge documents
+
+This category contains information that is useful for contextual retrieval but is not itself authoritative state.
+
+Examples:
+
+- Architecture documents
+- Technical specifications
+- Meeting notes
+- Research summaries
+- Design discussions
+- Troubleshooting notes
+- Retrospectives
+- Project explanations
+- Long-form decision rationale
+
+These documents must have:
+
+- Stable IDs
+- Versions
+- Source references
+- Project identity
+- Creation and update metadata
+- Status
+- Relationships to authoritative records
+
+Semantic search may retrieve these documents.
+
+Semantic search must not independently determine the current project state.
+
+## 2.4 Category D — Conversation and session archive
+
+This category records what happened in each AI Project Manager session.
+
+It includes:
+
+- Session identity
+- Project identity
+- Start and end timestamps
+- User objectives for the session
+- Recovered project context
+- Important new information
+- Decisions proposed or confirmed
+- Actions taken
+- Evidence obtained
+- Unresolved questions
+- Memory updates committed
+- Memory update failures
+- Last verified project state
+- Next valid action
+
+A session summary is not a replacement for the underlying evidence.
+
+Where the original conversation or an exact source artifact is available and retention is authorized, preserve a reference to it.
+
+Do not assume that a summary contains every fact from the original conversation.
+
+---
+
+# 3. Persistent Memory Data Model
+
+## 3.1 Project identity
+
+Every project must have an immutable `project_id`.
+
+Project names and repository names are not sufficient identifiers because they may change or collide.
+
+Example:
+
+```json
+{
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "project_identity",
+  "name": "AI Project Manager",
+  "description": "Evidence-driven AI project management system",
+  "status": "PRE_IMPLEMENTATION",
+  "created_at": "2026-12-05T00:00:00Z",
+  "created_by": "user",
+  "primary_repository": {
+    "provider": "github",
+    "repository": "mb6226/AI-AGENT"
+  },
+  "memory_schema_version": "1.0.0",
+  "current_snapshot_id": "snp_000001",
+  "current_memory_sequence": 0
+}
+```
+
+The example is a schema illustration, not evidence that these values have been written to a repository.
+
+## 3.2 Common memory record envelope
+
+Every structured memory record must use a common metadata envelope.
+
+```json
+{
+  "id": "mem_000001",
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "decision",
+  "schema_version": "1.0.0",
+
+  "created_at": "2026-12-05T00:00:00Z",
+  "created_by": "user",
+
+  "updated_at": null,
+  "updated_by": null,
+
+  "version": 1,
+  "status": "ACTIVE",
+
+  "source": {
+    "source_type": "conversation",
+    "conversation_id": "conv_000001",
+    "session_id": "ses_000001",
+    "message_reference": "message_000123"
+  },
+
+  "evidence_refs": [],
+
+  "relationships": {
+    "parent_ids": [],
+    "related_ids": []
+  },
+
+  "supersedes": null,
+  "superseded_by": null,
+
+  "content_hash": "sha256:...",
+  "provenance_status": "USER_REPORTED"
+}
+```
+
+### Required rules
+
+- `id` is globally unique.
+- `project_id` is mandatory.
+- `record_type` is controlled.
+- `schema_version` is mandatory.
+- Creation metadata is immutable.
+- Current status is a projection of historical transitions.
+- Historical changes create new events.
+- `content_hash` covers the canonical record content.
+- Evidence references must resolve to records within the same project.
+- A record cannot supersede a record belonging to another project.
+- A record cannot silently change its provenance classification.
+
+The common envelope does not replace operation-specific validation.
+
+## 3.3 Decision schema
+
+Decisions are first-class persistent records.
+
+```json
+{
+  "id": "dec_000001",
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "decision",
+  "schema_version": "1.0.0",
+
+  "title": "Use repository-backed memory for the initial POC",
+
+  "decision_status": "PROPOSED",
+
+  "context": "The system requires continuity across independent conversations.",
+
+  "options_considered": [
+    "GitHub-backed memory repository",
+    "Database-backed memory service"
+  ],
+
+  "selected_option": null,
+
+  "rationale": [],
+
+  "decision_owner": "UNASSIGNED",
+
+  "effective_from": null,
+
+  "review_conditions": [],
+
+  "evidence_refs": [],
+
+  "supersedes": null
+}
+```
+
+Allowed decision statuses:
+
+- PROPOSED
+- APPROVED
+- REJECTED
+- SUPERSEDED
+- WITHDRAWN
+- EXPIRED
+
+A rejected decision remains in history.
+
+A superseded decision remains in history.
+
+Neither may be presented as the current approved decision.
+
+## 3.4 Task schema
+
+```json
+{
+  "id": "tsk_000001",
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "task",
+  "schema_version": "1.0.0",
+
+  "title": "Implement persistent memory repository",
+
+  "description": "Implement durable project memory and retrieval.",
+
+  "status": "BACKLOG",
+
+  "priority": "P0",
+
+  "owner": "UNASSIGNED",
+
+  "milestone_id": null,
+
+  "dependency_ids": [],
+
+  "acceptance_criteria": [],
+
+  "evidence_refs": [],
+
+  "created_at": "2026-12-05T00:00:00Z",
+
+  "version": 1
+}
+```
+
+Allowed task states:
+
+- BACKLOG
+- READY
+- IN_PROGRESS
+- BLOCKED
+- IN_REVIEW
+- DONE
+- CANCELLED
+
+A task is DONE only when its acceptance criteria have supporting evidence.
+
+The task record is the current projection.
+
+Every state change is recorded separately in immutable history.
+
+## 3.5 Evidence schema
+
+```json
+{
+  "id": "evd_000001",
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "evidence",
+  "schema_version": "1.0.0",
+
+  "evidence_type": "test_result",
+
+  "title": "Memory recovery acceptance test",
+
+  "source": {
+    "source_type": "test_execution",
+    "source_id": "test_run_000001"
+  },
+
+  "location": {
+    "repository_path": "evidence/tests/memory-recovery.json",
+    "external_url": null
+  },
+
+  "content_hash": "sha256:...",
+
+  "observed_at": "2026-12-05T00:00:00Z",
+
+  "recorded_at": "2026-12-05T00:00:00Z",
+
+  "verification_status": "UNVERIFIED",
+
+  "supersedes": null
+}
+```
+
+Evidence types include:
+
+- TEST_RESULT
+- SOURCE_CODE_REFERENCE
+- COMMIT_REFERENCE
+- DOCUMENT
+- REPORT
+- EXTERNAL_RESOURCE
+- USER_CONFIRMATION
+- CONVERSATION_REFERENCE
+- EXECUTION_LOG
+- SCREENSHOT
+- OTHER
+
+Evidence must distinguish:
+
+- when something happened;
+- when the system learned about it;
+- where the evidence originated;
+- whether the evidence was independently verified.
+
+A generated summary is not a test result.
+
+A user statement that a test passed is not equivalent to an observed test execution.
+
+## 3.6 Session schema
+
+```json
+{
+  "id": "ses_000001",
+  "project_id": "prj_01JPM000000000000000001",
+  "record_type": "conversation_session",
+  "schema_version": "1.0.0",
+
+  "conversation_id": "conv_000001",
+
+  "started_at": "2026-12-05T00:00:00Z",
+  "ended_at": null,
+
+  "session_status": "OPEN",
+
+  "startup_snapshot_id": "snp_000001",
+
+  "recovered_memory_sequence": 0,
+
+  "session_objective": [],
+
+  "changes_proposed": [],
+
+  "changes_committed": [],
+
+  "evidence_created": [],
+
+  "unresolved_items": [],
+
+  "last_verified_state": null,
+
+  "next_valid_action": null,
+
+  "shutdown_status": "NOT_STARTED"
+}
+```
+
+Allowed session statuses:
+
+- OPEN
+- ACTIVE
+- INTERRUPTED
+- COMPLETED
+- RECOVERY_REQUIRED
+
+A session may be interrupted.
+
+The project memory must remain recoverable even if the session never reaches its shutdown protocol.
+
+---
+
+# 4. GitHub-Backed Persistent Memory for the Initial POC
+
+## 4.1 Recommendation
+
+Use a private GitHub repository as the initial durable memory store.
+
+This is a POC storage choice, not a final production technology decision.
+
+The repository provides:
+
+- durable versioned storage;
+- reviewable changes;
+- commit history;
+- branch protection;
+- recovery through previous commits;
+- structured files;
+- auditable memory changes;
+- stable references to source artifacts.
+
+GitHub is not itself the memory architecture.
+
+The memory architecture must define schemas, consistency, retrieval, provenance, conflict handling, and recovery independently of the storage provider.
+
+## 4.2 Proposed repository structure
+
+```text
+project-memory/
+│
+├── memory-manifest.json
+├── schema-registry.json
+│
+├── projects/
+│   └── <project_id>/
+│       │
+│       ├── project.json
+│       ├── manifest.json
+│       │
+│       ├── snapshots/
+│       │   ├── latest.json
+│       │   └── archive/
+│       │
+│       ├── state/
+│       │   ├── objectives.json
+│       │   ├── scope.json
+│       │   ├── constraints.json
+│       │   ├── decisions.json
+│       │   ├── tasks.json
+│       │   ├── milestones.json
+│       │   ├── dependencies.json
+│       │   ├── risks.json
+│       │   ├── issues.json
+│       │   └── blockers.json
+│       │
+│       ├── history/
+│       │   ├── events/
+│       │   ├── corrections/
+│       │   └── supersessions/
+│       │
+│       ├── evidence/
+│       │   ├── registry.json
+│       │   └── references/
+│       │
+│       ├── reports/
+│       │   ├── registry.json
+│       │   └── archive/
+│       │
+│       ├── documents/
+│       │   ├── architecture/
+│       │   ├── research/
+│       │   ├── meeting-notes/
+│       │   └── technical-notes/
+│       │
+│       ├── sessions/
+│       │   ├── registry.json
+│       │   └── archive/
+│       │
+│       ├── indexes/
+│       │   ├── decisions.json
+│       │   ├── tasks.json
+│       │   ├── evidence.json
+│       │   └── documents.json
+│       │
+│       └── integrity/
+│           ├── checksums.json
+│           └── validation-results/
+│
+└── recovery/
+    ├── checkpoints/
+    └── recovery-log.json
+```
+
+## 4.3 Root manifest
+
+The root manifest identifies available projects and the memory schema version.
+
+```json
+{
+  "manifest_version": "1.0.0",
+  "memory_repository_id": "memory_repo_001",
+  "created_at": "2026-12-05T00:00:00Z",
+
+  "projects": [
+    {
+      "project_id": "prj_01JPM000000000000000001",
+      "path": "projects/prj_01JPM000000000000000001/",
+      "status": "ACTIVE",
+      "manifest_version": 1
+    }
+  ]
+}
+```
+
+The project manifest is authoritative for that project's memory state.
+
+## 4.4 Project manifest
+
+```json
+{
+  "project_id": "prj_01JPM000000000000000001",
+
+  "manifest_version": 1,
+
+  "memory_schema_version": "1.0.0",
+
+  "current_snapshot": "snapshots/latest.json",
+
+  "current_memory_sequence": 42,
+
+  "last_committed_event": "evt_000042",
+
+  "last_verified_session": "ses_000010",
+
+  "last_verified_state_at": "2026-12-05T00:00:00Z",
+
+  "active_task_count": 8,
+
+  "active_blocker_count": 2,
+
+  "active_risk_count": 3,
+
+  "integrity_status": "VALID",
+
+  "last_integrity_check": "2026-12-05T00:00:00Z"
+}
+```
+
+These values are illustrative.
+
+The manifest must be updated atomically with the snapshot and event records it references.
+
+## 4.5 Event schema
+
+Each meaningful project change creates an immutable event.
+
+```json
+{
+  "event_id": "evt_000042",
+
+  "project_id": "prj_01JPM000000000000000001",
+
+  "sequence": 42,
+
+  "event_type": "TASK_STATUS_CHANGED",
+
+  "aggregate_type": "task",
+
+  "aggregate_id": "tsk_000001",
+
+  "aggregate_version": 2,
+
+  "event_index": 1,
+
+  "recorded_at": "2026-12-05T00:00:00Z",
+
+  "valid_time": "2026-12-05T00:00:00Z",
+
+  "actor": {
+    "type": "user",
+    "id": "user_001"
+  },
+
+  "source_session_id": "ses_000010",
+
+  "source_reference": "message_000123",
+
+  "previous_value": {
+    "status": "IN_PROGRESS"
+  },
+
+  "new_value": {
+    "status": "DONE"
+  },
+
+  "evidence_refs": [
+    "evd_000100"
+  ],
+
+  "correlation_id": "corr_000001",
+
+  "supersedes_event_id": null,
+
+  "content_hash": "sha256:..."
+}
+```
+
+### Event invariants
+
+- Events are append-only.
+- `sequence` is monotonic within a project.
+- Multiple events from one aggregate transition may share the same aggregate version.
+- `event_index` distinguishes events within that transition.
+- Duplicate event identities are rejected.
+- Corrections are new events.
+- Historical events are never silently rewritten.
+- Each event is attributable to a source session, actor, or system process.
+
+For the GitHub POC, the repository commit is the atomic persistence boundary.
+
+All records belonging to one memory update must be committed together.
+
+Do not treat independently uploaded files as an atomic memory transaction.
+
+## 4.6 Snapshot schema
+
+A snapshot is a materialized view of project state at a known event sequence.
+
+```json
+{
+  "snapshot_id": "snp_000010",
+
+  "project_id": "prj_01JPM000000000000000001",
+
+  "memory_sequence": 42,
+
+  "created_at": "2026-12-05T00:00:00Z",
+
+  "schema_version": "1.0.0",
+
+  "source_manifest_version": 41,
+
+  "state": {
+    "project_status": "PRE_IMPLEMENTATION",
+
+    "active_decisions": [],
+
+    "active_tasks": [],
+
+    "active_milestones": [],
+
+    "active_risks": [],
+
+    "active_issues": [],
+
+    "active_blockers": [],
+
+    "current_baseline": null
+  },
+
+  "evidence_watermark": 100,
+
+  "source_event_ids": [
+    "evt_000001",
+    "evt_000042"
+  ],
+
+  "state_hash": "sha256:..."
+}
+```
+
+A snapshot is not the historical source of truth.
+
+It is a reconstructable projection.
+
+The event history remains authoritative.
+
+A snapshot must identify exactly which events it includes.
+
+---
+
+# 5. GitHub Storage Transaction and Concurrency Model
+
+GitHub-backed memory has different consistency properties from a relational database.
+
+The POC must account for them explicitly.
+
+## 5.1 Atomic memory update
+
+A memory update must produce one Git commit containing:
+
+1. New immutable event records.
+2. New or corrected structured records.
+3. Updated current-state projections.
+4. New snapshot.
+5. Updated project manifest.
+6. Updated integrity metadata.
+
+The commit is the unit of memory publication.
+
+A session must not report a memory update as committed until the repository confirms the commit and the resulting branch reference.
+
+## 5.2 Optimistic concurrency
+
+Each writer reads the current branch reference and manifest version.
+
+It prepares a new commit based on that exact parent.
+
+The branch update must use the expected previous commit SHA.
+
+If another session updates the branch first, the update must fail as a conflict.
+
+The losing session must:
+
+1. Reload the latest manifest.
+2. Reload the latest snapshot.
+3. Read events added by the winning session.
+4. Revalidate its proposed changes.
+5. Rebuild its update.
+6. Retry against the new parent.
+
+It must not overwrite the winning session's changes.
+
+## 5.3 Concurrent updates
+
+Two sessions may update different tasks.
+
+Those updates can be merged if they do not conflict semantically.
+
+Two sessions may also attempt to change the same decision or task.
+
+In that case:
+
+- preserve both proposed events;
+- do not silently select one;
+- detect the conflicting expected version;
+- reject or hold the stale update;
+- require domain-level conflict resolution.
+
+A Git merge conflict is not the same as a business conflict.
+
+The memory service must detect both.
+
+## 5.4 Duplicate records
+
+Each event and memory record has an immutable ID.
+
+The system must reject duplicate IDs.
+
+A retry must reuse the original idempotency key rather than create a new logical event.
+
+Recommended idempotency identity:
+
+`project_id + session_id + update_id`
+
+The same logical update must not be committed twice merely because a tool call timed out.
+
+## 5.5 GitHub limitations
+
+GitHub is suitable for the initial POC, but it is not a full memory database.
+
+Known limitations include:
+
+- no relational FK enforcement;
+- no native multi-record transaction API equivalent to a database transaction;
+- concurrency conflicts on branch updates;
+- file-based query limitations;
+- semantic retrieval requires a separate index;
+- repository history can become large;
+- large binary artifacts require separate storage decisions;
+- GitHub availability and API limits affect memory access.
+
+Therefore, the POC must implement its own schema validation, integrity checks, locking/conflict handling, and recovery.
+
+---
+
+# 6. Future Production Memory Service
+
+The production architecture should preserve the same logical memory contract while replacing GitHub as the primary storage engine.
+
+## 6.1 Proposed components
+
+| Component | Responsibility |
+|---|---|
+| Project Identity Service | Stable project identity and project membership |
+| Memory API | Read/write interface for project memory |
+| Relational Database | Structured current state and relationships |
+| Immutable Event Store | Historical project changes |
+| Object Storage | Large evidence and document artifacts |
+| Search Index | Full-text and semantic retrieval |
+| Snapshot Service | Rebuildable project snapshots |
+| Integrity Service | Schema, hash, and relationship validation |
+| Session Service | Session lifecycle and continuity |
+| Memory Retrieval Service | Context selection and provenance |
+| Synchronization Service | External and repository synchronization |
+
+## 6.2 Production storage model
+
+Use the existing architecture's relational primary state plus append-only history model.
+
+Add:
+
+- `memory_records`
+- `memory_events`
+- `memory_snapshots`
+- `memory_snapshot_items`
+- `memory_sessions`
+- `memory_session_updates`
+- `memory_documents`
+- `memory_document_versions`
+- `memory_evidence_links`
+- `memory_retrieval_logs`
+- `memory_integrity_checks`
+- `memory_conflicts`
+- `memory_sync_checkpoints`
+
+Every project-scoped table must use project-scoped composite foreign keys.
+
+For example:
+
+`FOREIGN KEY (project_id, snapshot_id) REFERENCES memory_snapshots(project_id, id)`
+
+A project cannot reference another project's memory records, snapshots, sessions, or evidence.
+
+## 6.3 Database and search separation
+
+The relational database is authoritative for:
+
+- current task state;
+- active decisions;
+- milestones;
+- dependencies;
+- project configuration;
+- risks and blockers;
+- record relationships;
+- memory sequence;
+- session status.
+
+The immutable event store is authoritative for:
+
+- historical transitions;
+- corrections;
+- supersessions;
+- session update events;
+- provenance.
+
+The search index is non-authoritative.
+
+It may be deleted and rebuilt from structured records and documents.
+
+A search result must always resolve to an authoritative record or document version.
+
+---
+
+# 7. Mandatory Session Initialization Protocol
+
+This is a mandatory protocol, not an optional prompt suggestion.
+
+Every project-related session must pass through initialization before the agent performs project work.
+
+## 7.1 Session startup sequence
+
+### Step 1 — Resolve project identity
+
+Identify the intended project using:
+
+- explicit project ID;
+- repository identity;
+- a unique registered project alias;
+- or an unambiguous project selection.
+
+If multiple projects match, ask the user to identify the project.
+
+Never infer project identity from a similar project name alone.
+
+### Step 2 — Load root memory manifest
+
+Retrieve:
+
+- repository identity;
+- project registry;
+- project manifest;
+- schema version;
+- current memory sequence;
+- current snapshot reference.
+
+If the manifest cannot be retrieved, continuity is not established.
+
+### Step 3 — Validate memory integrity
+
+Check:
+
+- manifest structure;
+- schema compatibility;
+- snapshot existence;
+- snapshot hash;
+- latest event sequence;
+- event identity uniqueness;
+- event sequence continuity;
+- project ID consistency;
+- referenced record existence;
+- supersession relationships.
+
+A failed integrity check must be reported.
+
+Do not silently skip missing records.
+
+### Step 4 — Load latest snapshot
+
+Load the latest valid snapshot.
+
+Verify that its memory sequence matches the manifest.
+
+If it does not, attempt deterministic reconstruction from the last known valid snapshot and subsequent events.
+
+If reconstruction fails, report the failure.
+
+### Step 5 — Load active registers
+
+Load:
+
+- active objectives;
+- current scope;
+- constraints;
+- active decisions;
 - tasks;
 - milestones;
-- decisions;
+- dependencies;
 - risks;
-- health assessments;
-- evidence links;
-- external synchronization records.
+- issues;
+- blockers;
+- current baselines;
+- outstanding approvals;
+- unresolved conflicts.
 
-If these are read independently while events are being committed, the report may combine states that never existed together.
+### Step 6 — Load relevant evidence
 
-For example:
+Retrieve evidence associated with:
 
-- a task is read after its completion transition;
-- its evidence link is read before the evidence transaction becomes visible;
-- the report therefore sees a completed task without the evidence that justified completion.
+- active tasks;
+- current decisions;
+- unresolved blockers;
+- latest reports;
+- latest verified milestones;
+- the user's current request.
 
-### Required correction
+Verify evidence references and hashes where supported.
 
-Use a project-wide snapshot watermark.
+Do not treat an unverified reference as verified evidence.
 
-Every report must pin:
+### Step 7 — Load previous sessions
+
+Retrieve:
+
+- most recent completed session;
+- most recent interrupted session;
+- latest committed session update;
+- unresolved actions;
+- last verified state;
+- pending memory writes.
+
+The latest session summary is useful context, not an authoritative replacement for project state.
+
+### Step 8 — Detect contradictions and stale records
+
+Check for:
+
+- conflicting active decisions;
+- tasks whose dependencies are inconsistent;
+- superseded decisions presented as active;
+- stale evidence;
+- unverified test claims;
+- outdated snapshots;
+- incomplete session updates;
+- unresolved external operations;
+- inconsistent task and milestone state.
+
+### Step 9 — Establish recovered context
+
+Produce a concise context report.
+
+It must include:
+
+- project identity;
+- memory repository and snapshot reference;
+- recovered memory sequence;
+- integrity status;
+- current project status;
+- active milestone;
+- active tasks;
+- blockers;
+- top risks;
+- relevant decisions;
+- latest verified evidence;
+- last verified action;
+- interrupted or incomplete session;
+- next valid action.
+
+### Step 10 — Authorize project work
+
+Only after successful initialization may the agent proceed with actions that depend on project history.
+
+If memory is unavailable, the agent may answer general questions, but must not claim project continuity or act as though it recovered authoritative project state.
+
+## 7.2 Mandatory startup result
+
+The agent must produce one of these states:
+
+- `CONTINUITY_ESTABLISHED`
+- `CONTINUITY_ESTABLISHED_WITH_WARNINGS`
+- `CONTINUITY_NOT_ESTABLISHED`
+- `MEMORY_INTEGRITY_FAILURE`
+- `PROJECT_IDENTITY_AMBIGUOUS`
+
+Example:
+
+```text
+PROJECT MEMORY RECOVERY
+
+Project: AI Project Manager
+Project ID: prj_...
+Memory sequence: 42
+Snapshot: snp_000010
+Integrity: VALID
+Continuity: ESTABLISHED
+
+Last verified action:
+...
+
+Current blockers:
+...
+
+Relevant decisions:
+...
+
+Next valid action:
+...
+
+Warnings:
+None
+```
+
+This is a generated report based on retrieved records, not an assertion based on model memory.
+
+---
+
+# 8. Continuous Memory Update Protocol
+
+Memory must be updated when meaningful project changes occur.
+
+Waiting until the end of a conversation is insufficient.
+
+## 8.1 Update triggers
+
+Create a memory update after:
+
+- a new decision is approved or rejected;
+- a task changes state;
+- a milestone changes state;
+- a risk or issue is created or resolved;
+- a blocker is created or removed;
+- scope changes;
+- a new test result is obtained;
+- evidence is added or superseded;
+- a report is generated;
+- an external operation changes state;
+- a correction is accepted;
+- a session is completed or interrupted.
+
+## 8.2 Update transaction
+
+Each update follows this protocol:
+
+1. Read the current project manifest.
+2. Read the current memory sequence.
+3. Validate the proposed update.
+4. Verify project identity.
+5. Verify referenced records.
+6. Verify expected record versions.
+7. Create immutable event records.
+8. Update structured projections.
+9. Create a new snapshot when required.
+10. Update integrity metadata.
+11. Commit all related changes atomically.
+12. Verify the resulting repository state.
+13. Return the committed sequence and commit reference.
+
+The agent must not report a change as persisted before step 12.
+
+## 8.3 Corrections
+
+Corrections never overwrite original facts.
+
+Example:
+
+Original decision:
+
+`DEC-010 — APPROVED`
+
+Later correction:
+
+`DEC-011 — SUPERSEDES DEC-010`
+
+The original decision remains accessible.
+
+The new record explains:
+
+- what was wrong or outdated;
+- why the correction is required;
+- who authorized it;
+- which evidence supports it;
+- when the correction became effective.
+
+## 8.4 Session shutdown
+
+At the end of a session:
+
+1. Record the session objective.
+2. Record meaningful changes.
+3. Record actions performed.
+4. Link evidence.
+5. Record unresolved items.
+6. Record memory commit references.
+7. Record last verified project state.
+8. Record the next valid action.
+9. Mark the session COMPLETED only after its required memory writes are verified.
+
+If a write fails, mark the session `RECOVERY_REQUIRED` or `INTERRUPTED`.
+
+Never mark a session fully persisted when its final memory update failed.
+
+---
+
+# 9. Interrupted Session Recovery
+
+An interrupted session must not corrupt project memory.
+
+The architecture distinguishes:
+
+- conversation activity;
+- proposed changes;
+- committed changes;
+- uncommitted changes.
+
+Only committed changes affect authoritative project state.
+
+## 9.1 Recovery protocol
+
+When a new session starts:
+
+1. Find the latest session record.
+2. Determine whether it completed successfully.
+3. Find its last committed memory sequence.
+4. Identify any update proposals without a confirmed commit.
+5. Check the repository for the corresponding update ID.
+6. If the update exists, verify it and mark it recovered.
+7. If it does not exist, do not assume it happened.
+8. Re-evaluate the proposed change against current project state.
+9. Ask for confirmation if the missing change depends on user intent that cannot be established.
+
+## 9.2 No false recovery
+
+If the user said “the task is complete” but the system crashed before evidence and state were committed, the new session must not automatically report the task as DONE.
+
+It should report:
+
+- the completion was reported;
+- the memory update was not confirmed;
+- the task's authoritative state remains unchanged;
+- the missing evidence or confirmation is required.
+
+---
+
+# 10. Memory Retrieval and Conflict Resolution
+
+## 10.1 Retrieval hierarchy
+
+Use the following order:
+
+1. Current authoritative structured state.
+2. Immutable event history.
+3. Verified evidence.
+4. Versioned project documents.
+5. Previous session records.
+6. Search-index results.
+7. Conversation summaries.
+
+The hierarchy is intentional.
+
+A recent summary must not override an older verified decision.
+
+A semantic search result must not override the structured current state.
+
+## 10.2 Semantic search
+
+Semantic search is useful for questions such as:
+
+- Why was the architecture designed this way?
+- What alternatives were previously discussed?
+- Which previous session investigated this issue?
+- Where was a particular technical limitation explained?
+
+It is not authoritative for:
+
+- whether a task is DONE;
+- whether a decision is approved;
+- which baseline is active;
+- whether a blocker is resolved;
+- whether a test passed.
+
+Those answers must come from structured records and evidence.
+
+## 10.3 Current versus obsolete information
+
+Every record must have a current lifecycle state.
+
+The system must resolve:
+
+- ACTIVE;
+- REJECTED;
+- SUPERSEDED;
+- WITHDRAWN;
+- EXPIRED;
+- ARCHIVED.
+
+A superseded record remains retrievable but is excluded from current-state selection.
+
+## 10.4 Contradictory reports
+
+When two records disagree:
+
+1. Identify both sources.
+2. Compare provenance.
+3. Compare recorded time and valid time.
+4. Compare verification status.
+5. Compare record versions.
+6. Check supersession relationships.
+7. Determine whether one record explicitly corrects the other.
+8. If no authoritative resolution exists, report a conflict.
+
+Do not automatically choose the newest narrative.
+
+## 10.5 Long-term reconstruction
+
+For a project with extensive history:
+
+1. Load the latest valid snapshot.
+2. Verify its event watermark.
+3. Load subsequent events.
+4. Rebuild the current state.
+5. Validate record relationships.
+6. Load relevant evidence.
+7. Rebuild indexes if necessary.
+8. Identify stale or missing external references.
+9. Compare the reconstructed state with the latest snapshot.
+10. Report any difference.
+
+Snapshots are optimization artifacts.
+
+The event history and immutable source records remain the reconstruction basis.
+
+---
+
+# 11. Memory Reliability and Security
+
+## 11.1 Integrity
+
+Every record must have a canonical content hash.
+
+The project manifest must identify the latest committed sequence.
+
+Snapshots must include their source event watermark and state hash.
+
+The integrity validator must detect:
+
+- missing events;
+- duplicate IDs;
+- sequence gaps;
+- invalid project references;
+- broken supersession links;
+- invalid hashes;
+- incompatible schema versions;
+- missing evidence references;
+- inconsistent snapshot state.
+
+Hash verification detects accidental changes.
+
+It does not prove that the original information was true.
+
+## 11.2 Version control and recovery
+
+For the GitHub POC:
+
+- use a private repository;
+- protect the authoritative branch;
+- restrict write access;
+- use optimistic concurrency;
+- retain commit history;
+- verify commits after writes;
+- create periodic recovery checkpoints;
+- test restoration from a prior commit.
+
+A branch protection rule is not a substitute for application-level memory validation.
+
+## 11.3 Access control
+
+Memory access must be project-scoped.
+
+The agent must verify:
+
+- authenticated user;
+- project membership;
+- allowed operation;
+- access to requested evidence;
+- write authority;
+- approval requirements.
+
+A valid memory record does not grant permission to access or modify it.
+
+## 11.4 Sensitive information
+
+Do not store secrets, passwords, API tokens, private keys, or unnecessary personal data in project memory.
+
+Conversation archives must be subject to explicit retention and privacy policy.
+
+For the initial POC:
+
+- store structured session summaries;
+- store references to source conversations where available;
+- do not automatically copy complete raw transcripts into GitHub;
+- redact secrets and sensitive content;
+- keep evidence references separate from credentials.
+
+## 11.5 Retention and deletion
+
+The architecture must distinguish:
+
+- logical archival;
+- supersession;
+- legal deletion;
+- operational deletion;
+- backup expiration.
+
+A correction is not a deletion.
+
+A superseded decision is not a deleted decision.
+
+If legally required deletion applies, the system must record the permitted deletion event without retaining prohibited content.
+
+The detailed retention policy remains subject to DEC-03.
+
+## 11.6 Corruption recovery
+
+If a snapshot is corrupt:
+
+1. Mark it invalid.
+2. Retrieve the last valid snapshot.
+3. Replay immutable events.
+4. Rebuild current projections.
+5. Recalculate hashes.
+6. Compare rebuilt state with the manifest.
+7. Record the recovery operation.
+8. Report any unrecoverable evidence.
+
+Do not silently replace corrupted history.
+
+---
+
+# 12. Mandatory Cross-Conversation Acceptance Tests
+
+These are required tests, not tests that have already been executed.
+
+| Test | Scenario | Required result |
+|---|---|---|
+| MEM-001 | Decision approved in Conversation A; new Conversation B starts | Correct decision and rationale recovered |
+| MEM-002 | Task completed with evidence in Conversation A | Task remains DONE and evidence resolves in Conversation B |
+| MEM-003 | Decision rejected or superseded | It is not presented as the active decision |
+| MEM-004 | New conversation starts after many sessions | Current state recovered without user repeating history |
+| MEM-005 | Memory repository inaccessible | Agent explicitly reports continuity not established |
+| MEM-006 | Two sessions update different records concurrently | Both updates persist without loss |
+| MEM-007 | Two sessions update the same record | Stale update is rejected or conflict is explicitly resolved |
+| MEM-008 | Project has extensive event and session history | Snapshot plus replay reconstructs the expected state |
+| MEM-009 | Two projects have similar names and different IDs | No cross-project memory is loaded |
+| MEM-010 | A decision is corrected | Original record remains and correction is linked |
+| MEM-011 | Session crashes before memory commit | Uncommitted change is not presented as persisted |
+| MEM-012 | Session crashes after commit but before response | New session detects the committed update and does not duplicate it |
+| MEM-013 | Snapshot hash is corrupted | Integrity failure detected and recovery attempted |
+| MEM-014 | Event sequence contains a gap | Memory is marked inconsistent |
+| MEM-015 | Search index is deleted | Structured state remains available and index can be rebuilt |
+| MEM-016 | Old schema version is encountered | Explicit migration or rejection; no silent interpretation |
+| MEM-017 | User lacks access to a project | Memory is not disclosed |
+| MEM-018 | Session summary contradicts authoritative task state | Structured state and evidence take precedence |
+| MEM-019 | Evidence reference points to another project | Validation rejects the reference |
+| MEM-020 | A completed session's last update failed | Session is not marked fully persisted |
+
+## 12.1 Required evidence for test completion
+
+Each acceptance test must produce:
+
+- test ID;
+- test input;
+- initial repository state;
+- operation performed;
+- resulting repository state;
+- relevant commit or database transaction reference;
+- expected result;
+- actual result;
+- verification output;
+- pass/fail status;
+- execution timestamp;
+- implementation version.
+
+A written test plan is not evidence that a test passed.
+
+A successful repository write is not evidence that cross-conversation recovery works.
+
+The test must actually start a second independent conversation or simulate a fresh session with no inherited conversation context.
+
+---
+
+# 13. Minimum Viable Memory Architecture for the First POC
+
+The first POC should prove one narrow but essential capability:
+
+**A decision and task update committed in one conversation can be recovered correctly in a separate conversation without relying on the original conversation context.**
+
+## 13.1 POC components
+
+| Component | Minimum responsibility |
+|---|---|
+| Project Registry | Resolve stable project ID |
+| GitHub Memory Repository | Durable storage |
+| Manifest Loader | Locate current memory |
+| Snapshot Loader | Retrieve current project state |
+| Event Reader | Retrieve changes after snapshot |
+| Schema Validator | Validate records and versions |
+| Integrity Validator | Verify IDs, hashes, sequences, and references |
+| Context Builder | Produce recovered project context |
+| Memory Writer | Commit new records and snapshots |
+| Session Manager | Record startup, updates, and shutdown |
+
+No vector database is required for the first POC.
+
+No autonomous multi-agent execution is required.
+
+No live GitHub write integration is required.
+
+A small structured memory implementation should be proven first.
+
+## 13.2 Minimum POC data types
+
+Implement only:
+
+1. Project identity
+2. Project configuration
+3. Objectives
+4. Constraints
+5. Decisions
+6. Tasks
+7. Evidence references
+8. Immutable memory events
+9. Snapshots
+10. Session records
+
+Risks, milestones, dependencies, and documents can follow once the core persistence and recovery protocol is demonstrated.
+
+## 13.3 POC scenario
+
+### Conversation A
+
+1. Initialize project memory.
+2. Create decision DEC-MEM-001.
+3. Record its rationale.
+4. Create task MEM-TASK-001.
+5. Change the task status.
+6. Attach test evidence.
+7. Commit the memory update.
+8. Verify the repository commit.
+9. Complete the session.
+
+### Conversation B
+
+Start with no prior conversation context.
+
+The agent must:
+
+1. Resolve the project.
+2. Load the manifest.
+3. Load the latest snapshot.
+4. Retrieve relevant events.
+5. Verify hashes and references.
+6. Recover DEC-MEM-001.
+7. Recover MEM-TASK-001.
+8. Verify the task's evidence.
+9. Report the last verified action.
+10. Identify the next valid action.
+
+The user must not need to repeat the decision or task history.
+
+This is the minimum proof of cross-conversation continuity.
+
+---
+
+# 14. Implementation Roadmap
+
+## Phase M1 — Memory contract and repository model
+
+Deliver:
+
+- stable project identity;
+- record envelope;
+- event schema;
+- snapshot schema;
+- manifest schema;
+- schema registry;
+- repository structure;
+- integrity rules.
+
+Exit criteria:
+
+All core records have stable IDs, project IDs, versions, provenance, and explicit relationships.
+
+## Phase M2 — Read and recovery path
+
+Deliver:
+
+- project resolver;
+- manifest loader;
+- snapshot loader;
+- event replay;
+- integrity validation;
+- context builder.
+
+Exit criteria:
+
+A fresh session can recover a project from persistent storage without relying on previous conversation context.
+
+## Phase M3 — Write and concurrency path
+
+Deliver:
+
+- immutable event writer;
+- structured state projection;
+- snapshot writer;
+- atomic repository commit;
+- optimistic concurrency;
+- idempotency;
+- conflict detection.
+
+Exit criteria:
+
+Concurrent sessions cannot silently overwrite one another.
+
+## Phase M4 — Session lifecycle
+
+Deliver:
+
+- mandatory startup protocol;
+- session record;
+- incremental updates;
+- shutdown protocol;
+- interrupted-session recovery.
+
+Exit criteria:
+
+A session interruption cannot silently lose or fabricate project state.
+
+## Phase M5 — Evidence and historical integrity
+
+Deliver:
+
+- evidence registry;
+- provenance;
+- correction and supersession;
+- hash validation;
+- recovery checkpoints;
+- historical reconstruction.
+
+Exit criteria:
+
+The system can distinguish original evidence, corrected information, and current project state.
+
+## Phase M6 — Search and production evolution
+
+Deliver:
+
+- full-text search;
+- optional semantic index;
+- relevance ranking;
+- production database memory service;
+- object storage;
+- multi-user access controls;
+- synchronization.
+
+Exit criteria:
+
+Search improves retrieval without becoming an alternative source of project truth.
+
+---
+
+# 15. Integration With the Existing AI Project Manager Architecture
+
+Persistent Project Memory is not a separate optional feature.
+
+It is a foundational layer used by existing components.
+
+## 15.1 Integration changes
+
+| Existing architecture component | Required memory integration |
+|---|---|
+| Project Registry | Stable project identity and memory location |
+| Domain/State Engine | Publish immutable memory events for state transitions |
+| Event Store | Preserve memory history and corrections |
+| Evidence Registry | Link evidence to tasks, decisions, reports, and sessions |
+| Decision Management | Preserve decision rationale and supersession |
+| Task Management | Persist task state and transition history |
+| Scheduling Engine | Pin schedule revisions and calendar versions |
+| Risk Management | Persist risk history and current state |
+| Health Assessment | Preserve inputs, rulesets, evidence, and overrides |
+| Reporting Engine | Reconstruct reports from pinned project memory |
+| Agent Orchestrator | Require recovered project context before project work |
+| Agent Contracts | Include project identity and expected record versions |
+| Worker System | Record execution attempts and memory update status |
+| Approval System | Persist approval decisions and lifecycle history |
+| GitHub Adapter | Store external references and synchronization observations |
+| Audit System | Record all memory reads, writes, corrections, and recovery operations |
+
+## 15.2 Mandatory architecture rule
+
+Every project-related agent operation must include:
 
 - `project_id`;
-- a committed global event watermark;
-- the database snapshot or equivalent consistent read boundary;
-- the selected baseline version;
-- the ruleset and algorithm versions;
-- the evidence snapshot or evidence watermark;
-- the external-source synchronization watermark;
-- the report generation time.
+- `session_id`;
+- `memory_sequence`;
+- `context_snapshot_id`;
+- relevant record IDs;
+- expected record versions;
+- evidence references where applicable.
 
-The authoritative historical query must use a committed event position, not merely a wall-clock timestamp.
+Before applying a proposal, the domain service must verify that the expected project state is still current.
 
-For exact historical reconstruction by wall-clock time, the architecture must define how that time maps to a committed database watermark. This is database-specific and cannot be assumed portable.
+An agent must not act on stale recovered context without revalidation.
 
-### Acceptance evidence
+## 15.3 Memory and the existing event model
 
-Run concurrent transactions that:
-
-- update task state;
-- attach evidence;
-- update project health;
-- generate a report.
-
-Demonstrate that every report corresponds to one consistent committed watermark and never combines partially visible state.
-
----
-
-## CRIT-03 — Exactly-once external execution is not guaranteed
-
-**Severity:** CRITICAL  
-**Status:** PROPOSED / INCOMPLETE
-
-The approval and external-operation protocol improves safety, but it does not eliminate the fundamental uncertainty of distributed network operations.
-
-Consider this sequence:
-
-1. The dispatcher claims an operation.
-2. The database records the attempt.
-3. The dispatcher sends a GitHub request.
-4. GitHub performs the write.
-5. The dispatcher process crashes before recording the response.
-
-The local system cannot infer whether the external write succeeded.
-
-The operation is ambiguous.
-
-The same uncertainty exists if:
-
-- the request reaches the provider but the response is lost;
-- the provider succeeds but read-back verification fails;
-- the dispatcher loses its lease while a request is already in flight;
-- the process crashes after receiving a successful response but before committing the success state.
-
-### Required correction
-
-The architecture must explicitly state:
-
-**Exactly-once remote execution cannot be guaranteed by local database transactions alone.**
-
-The strongest generally available design is:
-
-- durable operation intent;
-- unique local operation identity;
-- immutable attempt records;
-- single active dispatcher lease;
-- provider idempotency key where officially supported;
-- provider-side read-back and reconciliation;
-- explicit `UNVERIFIED` state for ambiguous outcomes;
-- no automatic second operation while the first outcome remains unresolved.
-
-If the provider does not offer a reliable idempotency mechanism or sufficiently strong read-after-write reconciliation, the system must accept that some operations require manual resolution.
-
-### Acceptance evidence
-
-Simulate crashes:
-
-- before request transmission;
-- after request transmission;
-- after provider success;
-- after response receipt;
-- before local success commit.
-
-Demonstrate that no ambiguous operation silently becomes `FAILED` or is blindly reissued as a new operation.
-
----
-
-## CRIT-04 — Database integrity is not proven by a proposed composite-FK checklist
-
-**Severity:** CRITICAL  
-**Status:** PROPOSED / INCOMPLETE
-
-The corrected architecture identifies many important project-scoped tables and proposes composite foreign keys.
-
-However, a list of expected constraints is not equivalent to a complete relational schema.
-
-The architecture still needs a table-by-table, column-by-column constraint inventory.
-
-The following relationships require explicit treatment:
-
-| Relationship | Required enforcement |
-|---|---|
-| Deliverable → Objective | Composite project-scoped FK |
-| Task → Milestone, if direct relationship is supported | Composite project-scoped FK |
-| Task dependency → predecessor task | Composite project-scoped FK |
-| Task dependency → successor task | Composite project-scoped FK |
-| Milestone-task link → Milestone | Composite project-scoped FK |
-| Milestone-task link → Task | Composite project-scoped FK |
-| Evidence observation → Evidence artifact | Composite project-scoped FK |
-| Claim revision → Claim | Composite project-scoped FK |
-| Claim-evidence link → Claim revision | Composite project-scoped FK |
-| Claim-evidence link → Evidence observation | Composite project-scoped FK |
-| Criterion evaluation → Acceptance criterion | Composite project-scoped FK |
-| Health assessment → Baseline | Composite project-scoped FK |
-| Health assessment → Input snapshot | Composite project-scoped FK |
-| Health assessment evidence → Assessment | Composite project-scoped FK |
-| Health assessment evidence → Evidence | Composite project-scoped FK |
-| Health override → Assessment | Composite project-scoped FK |
-| External operation → Approval | Composite project-scoped FK |
-| Agent message → Agent execution | Composite project-scoped FK |
-| Report item → Report | Composite project-scoped FK |
-
-Any omitted relationship remains a potential cross-project integrity defect.
-
-### Important nullable-FK issue
-
-A composite FK containing a nullable reference may not be checked when one of its columns is null, depending on the database's match semantics.
-
-For example:
-
-`(project_id, baseline_id)`
-
-where `project_id` is non-null and `baseline_id` is nullable.
-
-A null baseline is a valid optional relationship, but the schema must make that intentional.
-
-Do not rely on an application check to compensate for an accidentally nullable relationship.
-
-### Polymorphic references
-
-Generic references such as:
-
-`entity_type + entity_id`
-
-cannot be protected by an ordinary FK to several unrelated tables.
-
-This affects potential structures such as:
-
-- report items;
-- risk links;
-- decision links;
-- generic evidence links;
-- generic event aggregate references.
-
-The architecture must either:
-
-1. replace them with typed link tables; or
-2. introduce a shared entity registry with enforceable project-scoped identity.
-
-Otherwise, those relationships remain application-only.
-
-### Project-to-baseline circular reference
-
-The proposed relationship:
-
-`projects.current_baseline_id → schedule_baselines.id`
-
-must be constrained by both project identity and baseline identity.
-
-The intended relationship is:
-
-`FOREIGN KEY (projects.id, projects.current_baseline_id) REFERENCES schedule_baselines(project_id, id)`
-
-This requires the referenced baseline key to be unique.
-
-The circular dependency must also be compatible with the selected database's constraint-deferral behavior.
-
-Do not assume every database supports deferred constraints in the same way.
-
-An alternative is a dedicated `project_baseline_selection` table, which avoids the circular pointer.
-
-### Deletion behavior is missing as a complete policy
-
-A relational FK does not, by itself, define the product's retention policy.
-
-The architecture must specify deletion behavior for:
-
-- projects;
-- tasks and milestones;
-- evidence;
-- claims;
-- approvals;
-- reports;
-- event history;
-- external operations;
-- users and memberships.
-
-Historical records should not disappear because a parent operational record is deleted.
-
-Use restrictive deletion for retained history, explicit archival or tombstone transitions, and a separate controlled retention workflow for legally required deletion.
-
----
-
-## CRIT-05 — The POC scope is too broad to isolate foundational correctness
-
-**Severity:** CRITICAL  
-**Status:** PROPOSED
-
-The proposed vertical slice includes:
-
-- project and task management;
-- four dependency types;
-- scheduling;
-- evidence;
-- claims;
-- acceptance criteria;
-- health assessments;
-- event and outbox processing;
-- worker fencing;
-- approvals;
-- fake external provider execution;
-- ambiguity recovery;
-- historical reconstruction.
-
-That is too much for the first proof of correctness.
-
-If the POC fails, it will be difficult to identify whether the failure came from:
-
-- event consistency;
-- relational integrity;
-- scheduling;
-- agent contracts;
-- worker execution;
-- approval semantics;
-- external-operation recovery;
-- historical reconstruction.
-
-### Required correction
-
-Split the POC into independent proof stages.
-
-The first stage must prove only:
-
-1. project-scoped database integrity;
-2. atomic aggregate transition and event persistence;
-3. immutable history;
-4. deterministic reconstruction from events;
-5. strict command/proposal validation.
-
-Only after those guarantees are demonstrated should scheduling, agent execution, approvals, and external-operation recovery be added.
-
----
-
-# C. High-Severity Defects and Implementation Risks
-
-## HIGH-01 — Fencing tokens do not protect every possible write path automatically
-
-**Status:** PROPOSED / INCOMPLETE
-
-The proposed lease acquisition uses a conditional update and increments a fencing token.
-
-That is correct as a starting pattern.
-
-However, the token must be checked in the same database transaction as every protected state mutation.
-
-A dangerous sequence is:
-
-1. Worker A checks token 5.
-2. Worker A pauses.
-3. Lease expires.
-4. Worker B acquires token 6.
-5. Worker A resumes and writes using the earlier authorization result.
-
-This is a time-of-check/time-of-use race.
-
-### Required correction
-
-Every protected write must:
-
-- lock or conditionally update the execution row;
-- validate the current token;
-- validate the current lease owner;
-- validate lease expiry using database time;
-- perform the domain mutation in the same transaction;
-- reject stale tokens.
-
-Workers must not possess direct write access to protected business tables.
-
-The domain service must be the enforcement point.
-
-A fencing token is useful only if all relevant sinks enforce it.
-
----
-
-## HIGH-02 — Dispatcher fencing cannot stop an already-issued external request
-
-**Status:** PROPOSED / INCOMPLETE
-
-Suppose dispatcher A has token 10 and sends a request.
-
-Its lease expires while the provider is processing the request.
-
-Dispatcher B obtains token 11.
-
-The database can reject dispatcher A's later local update.
-
-But the provider may still execute A's request.
-
-The new fencing token does not retroactively revoke the network request.
-
-### Required correction
-
-Use:
-
-- one durable operation identity;
-- one active local dispatch attempt;
-- provider idempotency where supported;
-- provider-side reconciliation;
-- explicit ambiguous status;
-- no second operation while the first remains unresolved.
-
-A local lease is not a substitute for provider-side idempotency.
-
----
-
-## HIGH-03 — Approval consumption and execution need a stronger crash protocol
-
-**Status:** PROPOSED / INCOMPLETE
-
-Consuming approval atomically with a durable dispatch intent is the correct boundary.
-
-However, the architecture must distinguish:
-
-- authorization approved;
-- operation intent persisted;
-- dispatch attempt created;
-- request sent;
-- provider outcome received;
-- outcome verified.
-
-These are different facts.
-
-### Required correction
-
-Approval becomes `CONSUMED` when the transaction that creates the durable dispatch intent commits.
-
-It does not become consumed merely because a user clicks Approve.
-
-It does not wait until the provider returns success.
-
-After consumption:
-
-- the same operation may be reconciled or retried only under the same payload and operation identity;
-- a changed payload requires a new approval;
-- a second operation cannot reuse the same approval;
-- an ambiguous outcome must be reconciled before another attempt.
-
-The approval lifecycle itself must be historically preserved.
-
----
-
-## HIGH-04 — JSON Schema strictness does not establish semantic validity or authorization
-
-**Status:** PROPOSED / INCOMPLETE
-
-Strict JSON Schema is necessary, but it is not sufficient.
-
-Potential weaknesses include:
-
-- generic operation payloads;
-- incomplete nested `additionalProperties: false`;
-- overlapping `oneOf` branches;
-- operation-specific required fields missing;
-- invalid combinations of otherwise valid fields;
-- unsupported schema versions;
-- stale expected entity versions;
-- unvalidated UUID, date-time, or URI formats;
-- format validators running in annotation-only mode.
-
-JSON Schema `format` is not guaranteed to be enforced as a validation assertion by every validator configuration.
-
-### Required correction
-
-The runtime must perform separate checks:
-
-1. Structural schema validation.
-2. Schema-version validation.
-3. Cross-field semantic validation.
-4. Project-scope validation.
-5. Entity-version validation.
-6. Runtime authorization.
-7. Domain transition validation.
-
-A schema-valid proposal is not necessarily authorized.
-
-For example, a proposal can be perfectly valid JSON and still attempt to modify a project the agent is not authorized to access.
-
-The runtime authorization check must use the authenticated principal, project membership, role, capability, operation, resource, policy version, and current state.
-
----
-
-## HIGH-05 — The proposed production scheduler is not yet an implementation specification
-
-**Status:** PROPOSED
-
-The dependency equations are mathematically sound.
-
-However, the calendar-aware production solver still depends on undefined behavior.
-
-Missing or incomplete details include:
-
-- what happens when a task starts outside working hours;
-- whether finish times are inclusive or exclusive;
-- how split shifts are represented;
-- holiday and exception precedence;
-- daylight-saving transitions;
-- ambiguous local times;
-- nonexistent local times;
-- which calendar governs negative lag;
-- which calendar governs positive working-time lag;
-- calendar version pinning;
-- time-zone database version pinning;
-- treatment of zero-duration tasks;
-- treatment of missing or uncertain duration;
-- deterministic solver tie-breaking;
-- solver timeout and infeasibility reporting.
-
-These are not minor implementation details. They can change the calculated schedule.
-
----
-
-## HIGH-06 — Historical reconstruction needs deterministic schema evolution
-
-**Status:** PROPOSED / INCOMPLETE
-
-The architecture proposes retaining original event payloads and using versioned schemas.
-
-It does not yet fully specify deterministic replay across schema evolution.
-
-A historical event may have been written under schema version 1 while the current application uses version 4.
-
-If replay silently uses current business logic or a non-deterministic migration, the reconstructed state may differ from the original state.
-
-### Required correction
-
-Every event must retain:
-
-- original schema version;
-- original payload;
-- immutable payload hash;
-- event type;
-- deterministic upcasting or migration version;
-- algorithm version where calculation is involved.
-
-Historical replay must never rewrite the original event.
-
-Upcasters must be deterministic and version-controlled.
-
----
-
-## HIGH-07 — External evidence freshness is not sufficiently integrated into report consistency
-
-**Status:** PROPOSED / INCOMPLETE
-
-A report can be internally consistent and still be wrong about GitHub.
-
-For example:
-
-- project events are current;
-- GitHub synchronization is delayed;
-- a pull request has already been closed externally;
-- the report uses an older synchronization result.
-
-The report needs to distinguish internal project-state time from external-source observation time.
-
-### Required correction
-
-Every external evidence observation must include:
-
-- provider;
-- external resource identity;
-- provider version or ETag where available;
-- observed timestamp;
-- synchronization watermark;
-- retrieval result;
-- verification status;
-- freshness policy.
-
-A report must state when external evidence is stale or unverified.
-
----
-
-# D. Incorrect or Overstated Claims in Previous Architecture Documents
-
-The following claims should not be accepted as demonstrated guarantees.
-
-| Claim or implication | Why it is overstated | Correct interpretation |
-|---|---|---|
-| “Events are append-only, therefore history is immutable.” | Mutable projections, approval state, override state, and delivery state may still be overwritten. | Immutable event history and mutable current-state projections must be separate. |
-| “Fencing tokens prevent stale workers from writing.” | Only true when every protected write validates the token atomically. | Fencing is a protocol enforced by every protected sink. |
-| “A dispatcher lease prevents duplicate external execution.” | A request already in flight can outlive the lease. | A lease prevents some local concurrency; provider idempotency and reconciliation are still required. |
-| “Approval consumption prevents replay.” | It prevents reuse only if operation binding and uniqueness constraints are enforced. | Approval must be uniquely bound to one immutable operation payload and operation identity. |
-| “The outbox guarantees reliable external execution.” | The outbox guarantees durable local intent, not successful remote execution. | Outbox delivery is normally at-least-once; remote effects require idempotency or reconciliation. |
-| “Composite FKs prevent cross-project references.” | Only relationships actually covered by composite FKs are protected. | A complete schema-level FK inventory is required. |
-| “Strict JSON Schema validates agent proposals.” | It does not establish runtime authorization or every cross-field invariant. | Schema validation and semantic authorization are separate gates. |
-| “The scheduler supports all dependency types.” | Equations alone do not define calendar semantics or solver behavior. | Mathematical relationships are specified; production scheduling behavior is not yet implementation-ready. |
-| “Historical reconstruction is deterministic.” | A global position does not automatically provide consistent multi-aggregate snapshots or deterministic schema evolution. | Replay requires a pinned watermark, consistent snapshot, immutable inputs, and versioned deterministic transformations. |
-| “Health assessments are historically reproducible.” | Storing a ruleset name and input JSON is not enough if evidence, baseline, algorithm, or override history can change. | All inputs and versions must be immutable and linked to the assessment. |
-| “Reports can be regenerated from project state.” | Current state may not preserve the exact historical evidence and calculation inputs. | Historical reports must pin the input snapshot, evidence watermark, baseline, and algorithm versions. |
-| “The vertical slice proves the architecture.” | A successful happy-path demo does not prove crash safety or race resistance. | Fault-injection and concurrency acceptance tests are mandatory. |
-
-The most important correction is linguistic as well as technical:
-
-**A design that specifies a safety mechanism has not yet demonstrated that the safety property holds.**
-
----
-
-# E. Concrete Corrections Required Before Implementation
-
-## E1. Establish one authoritative state/history model
-
-For every domain entity, document:
-
-- immutable identity;
-- mutable current-state projection;
-- immutable state-transition history;
-- event ordering;
-- versioning;
-- allowed transitions;
-- deletion and retention policy.
-
-Do not let one table ambiguously serve as both historical record and current projection.
-
-## E2. Produce a complete relational constraint inventory
-
-For every table, provide:
-
-- primary key;
-- unique constraints;
-- foreign keys;
-- nullability;
-- check constraints;
-- deletion behavior;
-- project-scope guarantee;
-- whether the guarantee is database-enforced or application-only.
-
-The inventory must include every project-scoped relationship, not only the examples in the correction.
-
-All project-scoped references must be tested with deliberately mismatched project IDs.
-
-## E3. Resolve the event and snapshot model
-
-The event model should use:
+The existing event design already proposes:
 
 - aggregate version;
 - event index;
-- immutable event identity;
-- globally ordered committed position;
-- event ordinal within a commit;
-- valid time;
-- recorded time;
-- schema version;
-- immutable payload hash.
+- immutable domain events;
+- committed ordering;
+- event replay.
 
-A single aggregate transition may emit multiple events under one aggregate version.
+Persistent memory should reuse these concepts.
 
-The global position must be committed atomically with the state transition and event records.
+Do not introduce a second independent and contradictory event-ordering model.
 
-Reports must pin a consistent project-wide watermark.
+The project memory sequence is a project-level retrieval watermark.
 
-Wall-clock timestamps must not be treated as a substitute for a committed event watermark.
+Aggregate versions remain aggregate-local.
 
-## E4. Separate immutable health and approval history
+The project-level watermark must identify the committed event set represented by a snapshot.
 
-Health assessments must preserve:
+For the GitHub POC, the commit SHA provides an immutable repository state reference, while the project memory sequence provides a logical event position.
 
-- ruleset version;
-- baseline identity and version;
-- input snapshot;
-- snapshot hash;
-- calculation algorithm version;
-- calculation timestamp;
-- explanation;
-- triggering event;
-- supporting and contradicting evidence;
-- override history.
-
-Approval history must preserve:
-
-- requester;
-- approver;
-- authority snapshot;
-- approval policy version;
-- approved payload hash;
-- expiry;
-- approval decision;
-- consumption event;
-- revocation or cancellation event.
-
-Current effective state should be a projection.
-
-## E5. Complete agent contracts
-
-Every proposal family must have:
-
-- its own strict envelope;
-- an operation discriminator;
-- an operation-specific payload schema;
-- explicit required fields;
-- nested strictness;
-- schema version;
-- expected entity version;
-- project identity;
-- evidence references where relevant;
-- explicit rejection conditions.
-
-The runtime must separately enforce authorization and semantic rules.
-
-Do not allow agents direct database mutation privileges.
-
-## E6. Complete the distributed execution protocol
-
-Document every crash boundary for:
-
-- worker claim;
-- lease renewal;
-- proposal staging;
-- proposal validation;
-- domain transaction;
-- approval consumption;
-- dispatch intent creation;
-- external request transmission;
-- provider response;
-- provider read-back;
-- local success commit.
-
-For each boundary, define:
-
-- durable state;
-- retry behavior;
-- idempotency behavior;
-- recovery action;
-- ambiguity handling;
-- operator intervention requirements.
-
-## E7. Complete the scheduling contract
-
-Before production scheduling, define:
-
-- time representation;
-- task calendar model;
-- lag semantics;
-- calendar ownership;
-- local-time interpretation;
-- daylight-saving behavior;
-- working-time arithmetic;
-- cycle feasibility;
-- solver termination behavior;
-- deterministic output policy;
-- baseline and forecast versioning.
-
-## E8. Define the historical report contract
-
-Every historical report must pin:
-
-- project event watermark;
-- consistent database snapshot;
-- evidence watermark;
-- external synchronization watermark;
-- schedule baseline;
-- health ruleset;
-- calculation algorithm;
-- schema/upcaster versions;
-- time-zone database version where calendar calculations matter.
-
-A report without these references must not be represented as historically reproducible.
+For production, the memory service must map the project watermark to a consistent committed database/event-store snapshot.
 
 ---
 
-# F. POC Readiness Assessment
+# 16. Required Changes to Existing Architecture
 
-## F1. Is the current proposed vertical slice ready?
+The following additions are mandatory.
 
-**No.**
-
-The proposed vertical slice still contains unresolved foundational details.
-
-| Blocker | Why it blocks the POC |
+| Architecture area | Required change |
 |---|---|
-| No final append-only/projection boundary | Cannot prove historical integrity |
-| No complete database constraint inventory | Cannot prove project isolation |
-| No committed snapshot-watermark contract | Cannot prove consistent reports |
-| No complete crash/recovery state machine | Cannot safely test distributed execution |
-| No finalized schema/semantic validation boundary | Cannot prove proposal safety |
-| No selected database for the POC | Cannot test real FK, locking, and transaction semantics |
-| No explicit single-user security boundary | Cannot define the POC authorization model |
-| No finalized calendar semantics | Cannot claim scheduling correctness beyond a narrow model |
+| Product capabilities | Add Persistent Project Memory and Cross-Conversation Continuity as a core capability |
+| Project lifecycle | Add memory initialization and integrity status |
+| Data architecture | Add memory repository, snapshots, sessions, and immutable memory events |
+| Event model | Define project-level memory sequence and snapshot watermark |
+| Agent orchestration | Enforce mandatory session initialization |
+| Agent contracts | Require project/session/snapshot identity and expected versions |
+| Evidence model | Add memory provenance and durable evidence references |
+| Decision model | Add decision history, correction, and supersession |
+| Reporting | Pin project memory and evidence watermarks |
+| Security | Enforce project-scoped memory authorization |
+| Reliability | Add memory recovery, integrity checking, and interrupted-session handling |
+| Testing | Add cross-conversation acceptance suite |
+| Operations | Monitor memory availability, integrity, freshness, and recovery |
 
-The five owner decisions DEC-01 through DEC-05 remain open. This review does not resolve them.
+---
 
-## F2. Smallest safe POC
+# 17. Owner Decisions
 
-The smallest useful POC should prove the system's core integrity before introducing external writes or multiple workers.
+The five existing owner decisions remain unchanged.
 
-### POC Stage 1 — Transactional project state and immutable history
+Persistent memory introduces implementation considerations but does not silently resolve or replace them.
 
-Scope:
+| Decision | Existing title | Memory-related impact |
+|---|---|---|
+| DEC-01 | Product Interface and Operating Model | Determines how users identify and resume projects and inspect recovered context |
+| DEC-02 | Technology Stack and Hosting Environment | Determines the eventual production database, object storage, search, and memory-service implementation |
+| DEC-03 | User Model, Roles, and Data Governance | Determines project memory access, sensitive-data handling, retention, and deletion |
+| DEC-04 | GitHub Integration Permissions and Approval Policy | Determines whether and how the initial memory repository may be accessed and updated |
+| DEC-05 | Automation Scope and Operational Service Levels | Determines automated memory updates, recovery monitoring, and availability expectations |
 
-- one isolated project;
-- one authenticated test actor;
-- project-scoped tasks;
-- one aggregate transition;
-- multiple domain events per transition;
-- immutable event storage;
-- current-state projection;
-- database-enforced project-scoped foreign keys;
-- deterministic replay;
-- strict command/proposal validation.
+The proposed GitHub-backed POC is a technical proposal. It does not constitute approval of DEC-02 or DEC-04.
 
-Explicit exclusions:
+---
 
-- live GitHub writes;
-- multi-user collaboration;
-- background monitoring;
-- autonomous external operations;
-- production scheduling;
-- production health overrides;
-- production deployment.
+# 18. Operational Metrics
 
-A temporary technical stack may be selected solely for this isolated POC, but that must not be represented as resolution of DEC-02 or as the final architecture decision.
+The memory service must eventually expose measurable reliability indicators.
 
-### POC Stage 2 — Scheduling proof
-
-Scope:
-
-- fixed elapsed-time task durations;
-- one project calendar;
-- UTC-based arithmetic;
-- all four dependency types;
-- explicit signed lag;
-- cycle feasibility tests;
-- immutable schedule calculation inputs and outputs.
-
-This stage must not claim production calendar support.
-
-### POC Stage 3 — Agent and worker safety
-
-Scope:
-
-- strict operation-specific proposal schemas;
-- runtime authorization;
-- expected-version validation;
-- worker lease;
-- fencing token;
-- stale worker rejection;
-- idempotent proposal application.
-
-### POC Stage 4 — Approval and fake external provider
-
-Scope:
-
-- immutable approval binding;
-- one operation identity;
-- durable dispatch intent;
-- fake provider;
-- simulated timeout;
-- simulated process crash;
-- reconciliation;
-- duplicate-attempt detection.
-
-No real GitHub credentials or writes are needed to prove this stage.
-
-## F3. Exact evidence required for critical guarantees
-
-| Guarantee | Required evidence |
+| Metric | Meaning |
 |---|---|
-| Multiple events per transition | Database test showing two different event indexes under one aggregate version are accepted |
-| Duplicate event prevention | Unique constraint rejects duplicate event identity/index |
-| Atomic transition | Injected failure proves state, version, event, and outbox all roll back together |
-| Project isolation | Cross-project FK attempts fail at the database layer |
-| Baseline isolation | Project cannot point to another project's baseline |
-| Immutable history | Attempts to update/delete historical records are rejected or blocked by permissions |
-| Health reconstruction | Historical assessment reproduces from pinned ruleset, inputs, evidence, and baseline |
-| Approval history | All approval lifecycle transitions are reconstructable |
-| Strict schema | Invalid nested fields and unsupported versions are rejected |
-| Runtime authorization | Structurally valid but unauthorized proposals are rejected |
-| Stale proposal protection | Old expected entity version is rejected |
-| Worker fencing | Worker with token N cannot mutate state after token N+1 is active |
-| External ambiguity | Crash after provider success does not create an unverified second operation |
-| Approval replay protection | One approval cannot authorize two distinct operation identities |
-| Schedule equations | Numerical tests for FS, SS, FF, and SF |
-| Cycle feasibility | Both feasible and infeasible cyclic examples produce the expected result |
-| Historical reconstruction | “Known at the time” differs correctly from later-corrected historical truth |
-| Report consistency | Concurrent changes cannot produce a mixed-watermark report |
+| Memory retrieval success rate | Percentage of startup attempts that retrieve the required project memory |
+| Continuity establishment rate | Percentage of project sessions with verified recovered context |
+| Memory commit success rate | Percentage of valid updates successfully persisted |
+| Memory commit latency | Time from accepted update to verified persistence |
+| Integrity failure count | Detected corrupted or inconsistent memory records |
+| Conflict detection rate | Concurrent updates correctly identified as conflicting |
+| Recovery success rate | Interrupted sessions successfully reconstructed |
+| Evidence resolution rate | Percentage of evidence references that resolve and validate |
+| Snapshot reconstruction duration | Time required to rebuild state from snapshot and events |
+| Stale context rejection rate | Stale proposals rejected before application |
 
-**No evidence in the reviewed material establishes that these tests have been executed. They are required future acceptance tests, not passed tests.**
+These metrics must not be reported as measured until instrumentation and actual observations exist.
 
 ---
 
-# G. Prioritized Implementation Sequence
+# 19. Known Limitations
 
-This sequence is a technical recommendation, not an approved delivery schedule.
+The initial GitHub-backed POC will not provide all production capabilities.
 
-| Priority | Step | Required outcome | Exit condition |
-|---|---|---|---|
-| P0 | Freeze the architecture contract | Resolve immutable history versus mutable projections | Every mutable lifecycle has an immutable history model |
-| P0 | Complete database relationship inventory | Enumerate every project-scoped FK and deletion rule | No undocumented project-scoped relationship remains |
-| P0 | Finalize event and snapshot semantics | Establish committed ordering and consistent project watermark | Concurrent reconstruction tests are specified |
-| P0 | Define POC database and isolation assumptions | Select a temporary test implementation without resolving DEC-02 permanently | Real database constraints can be exercised |
-| P1 | Implement transactional aggregate/event core | Atomic state, event, and outbox writes | Fault-injection tests pass |
-| P1 | Implement historical replay | Deterministic reconstruction from pinned watermark | Historical tests pass |
-| P1 | Implement strict proposal validation | Operation-specific schema and semantic validation | Invalid and stale proposals are rejected |
-| P2 | Implement scheduling POC | Four dependency types and cycle feasibility | Numerical test suite passes |
-| P2 | Implement worker fencing | Stale workers cannot apply results | Concurrency tests pass |
-| P3 | Implement approval and fake-provider protocol | Safe handling of approval, dispatch, and ambiguity | Crash-boundary tests pass |
-| P4 | Reassess architecture against production needs | Identify remaining production-specific decisions | Separate production review completed |
+Expected limitations:
 
-Do not start with the entire multi-agent vertical slice.
+1. No native relational FK enforcement.
+2. File-based rather than relational querying.
+3. Limited concurrent write throughput.
+4. Repository branch conflicts require application-level handling.
+5. Semantic search requires a separate index.
+6. Large evidence artifacts may require external object storage.
+7. Full raw conversation archival raises privacy and retention questions.
+8. GitHub availability affects memory availability.
+9. A repository commit proves persistence of files, not correctness of their contents.
+10. A successful memory retrieval does not prove that every relevant historical record was retrieved.
 
-The highest-value first implementation is the transactional state and event core.
+These limitations must be visible in the POC report.
 
 ---
 
-# H. Traceability Matrix — Findings to Architecture Areas and Acceptance Tests
+# 20. Final Assessment
 
-**Reference convention:** The Charter section references below identify sections in Project Charter v0.1. Exact section numbering for v0.1/v0.2 technical architecture documents could not be independently checked because their complete files were not retrievable in this review. The correction references identify the relevant technical design area, not a claim that the source document contains a finalized section.
+## 20.1 Can the current plugin reliably preserve project continuity across separate conversations?
 
-| Finding | Severity | Architecture area | Required correction | Required acceptance test |
-|---|---|---|---|---|
-| CRIT-01 | Critical | Events, health, approvals, evidence, reports, external operations | Separate immutable history from mutable projections | Historical state reconstruction for every lifecycle |
-| CRIT-02 | Critical | Event ordering and reporting | Committed watermark and consistent project snapshot | Concurrent transaction/report consistency test |
-| CRIT-03 | Critical | Approval and external execution | Define at-least-once delivery and ambiguity recovery | Crash after remote success test |
-| CRIT-04 | Critical | Database schema and project isolation | Complete composite-FK inventory and deletion policy | Cross-project FK violation suite |
-| CRIT-05 | Critical | POC plan | Split POC into independently verifiable stages | Stage-specific acceptance evidence |
-| HIGH-01 | High | Worker lease protocol | Atomic fencing validation on every protected write | Stale worker token test |
-| HIGH-02 | High | External dispatcher | Provider idempotency/reconciliation boundary | Expired dispatcher with in-flight request test |
-| HIGH-03 | High | Approval lifecycle | Bind approval to immutable operation intent | Approval replay and crash-boundary tests |
-| HIGH-04 | High | Agent contracts | Strict operation schemas plus runtime authorization | Schema, stale-version, and unauthorized-operation tests |
-| HIGH-05 | High | Scheduling engine | Complete calendar and time-zone semantics | DST, holiday, lag, and calendar-boundary tests |
-| HIGH-06 | High | Event schema evolution | Deterministic versioned upcasting | Replay old events under pinned versions |
-| HIGH-07 | High | Evidence and reporting | Pin external synchronization watermarks | Stale GitHub evidence reporting test |
-| DB-01 | High | Objectives/deliverables | Composite project FK | Cross-project objective reference rejected |
-| DB-02 | High | Tasks/milestones | Typed task/milestone relationships | Cross-project milestone reference rejected |
-| DB-03 | High | Dependencies | Two composite task FKs and self-edge check | Cross-project and self-dependency rejected |
-| DB-04 | High | Evidence/claims | Composite evidence and claim-link FKs | Cross-project evidence link rejected |
-| DB-05 | High | Health/baselines | Composite assessment/baseline FK | Cross-project baseline rejected |
-| DB-06 | High | Reports and generic links | Typed link tables or entity registry | Invalid polymorphic reference rejected |
-| DB-07 | High | Project deletion | Explicit archival and retention policy | Parent deletion cannot erase retained history |
-| HIST-01 | High | Historical reconstruction | Separate valid time from committed knowledge time | Late-arriving fact test |
-| HIST-02 | High | Historical reports | Consistent multi-aggregate watermark | Report snapshot consistency test |
-| AGENT-01 | High | Proposal schemas | Operation-specific payload schemas | Unknown operation and invalid payload rejected |
-| AGENT-02 | High | Authorization | Independent runtime policy check | Valid schema but unauthorized operation rejected |
-| SCHED-01 | High | Scheduling | Define start/finish and lag semantics | All four dependency equation tests |
-| SCHED-02 | High | Cyclic scheduling | Solver-based feasibility, not cycle rejection alone | Two feasible and two infeasible cycle tests |
+**UNKNOWN — NOT VERIFIED.**
+
+The installed project-manager skill defines good operating behavior, including evidence-based status, traceability, and preserving continuity.
+
+However, a skill is not a durable project memory database.
+
+No implementation evidence currently demonstrates that the installed plugin:
+
+- persists project decisions independently of conversations;
+- loads a project manifest at every new session;
+- reconstructs current state from durable history;
+- verifies evidence references;
+- handles concurrent memory updates;
+- recovers interrupted sessions;
+- detects stale or corrupted memory.
+
+The existence of a plugin or skill must not be confused with the existence of this memory subsystem.
+
+## 20.2 Current capability classification
+
+| Capability | Classification |
+|---|---|
+| Project-management instructions | VERIFIED as installed skill content |
+| Evidence-first operating principles | VERIFIED as installed skill content |
+| Stable persistent project identity service | UNKNOWN |
+| Durable project memory repository | UNKNOWN |
+| Structured memory schemas | PROPOSED |
+| Immutable memory event store | PROPOSED |
+| Project snapshots | PROPOSED |
+| Mandatory startup retrieval | PROPOSED |
+| Cross-conversation recovery | UNKNOWN |
+| Memory integrity validation | PROPOSED |
+| Concurrent memory update protection | PROPOSED |
+| Interrupted-session recovery | PROPOSED |
+| Semantic memory search | PROPOSED |
+| Evidence-linked session archive | PROPOSED |
+| Production database memory service | PROPOSED |
+| Acceptance tests executed | UNKNOWN — no execution evidence supplied |
+
+The previously inspected `mb6226/AI-AGENT` repository was reported empty at that inspection point. That historical observation does not establish its current state, and it does not prove that no other memory implementation exists.
+
+## 20.3 Smallest implementation that proves persistent memory works
+
+Implement:
+
+1. One stable project ID.
+2. One private memory repository.
+3. One project manifest.
+4. One immutable event log.
+5. One structured snapshot.
+6. One decision record.
+7. One task record.
+8. One evidence reference.
+9. One session record.
+10. One mandatory startup loader.
+11. One memory integrity validator.
+12. One atomic memory update mechanism with concurrency protection.
+
+Then prove the following:
+
+- Conversation A writes a decision and task update.
+- The repository confirms persistence.
+- Conversation B starts without the original conversation context.
+- Conversation B retrieves the correct decision, task, and evidence.
+- A deliberately unavailable repository causes an honest continuity failure.
+- Two concurrent sessions cannot silently overwrite the same project state.
+
+That is the minimum meaningful proof.
+
+## 20.4 What must change in the existing architecture?
+
+Persistent Project Memory must be added as a foundational architecture layer between project identity and the project-management agents.
+
+It must be integrated with:
+
+- the event model;
+- the evidence registry;
+- the domain/state engine;
+- session orchestration;
+- agent contracts;
+- reporting;
+- project authorization;
+- recovery and audit.
+
+The most important behavioral change is:
+
+**No project-related work in a new conversation may proceed on the assumption that the agent remembers the project. The agent must retrieve, validate, and reconstruct project memory first.**
+
+## Final verdict
+
+Persistent Project Memory is a mandatory architectural requirement.
+
+The existing project-manager instructions and the previously proposed transactional architecture do not, by themselves, establish cross-conversation continuity.
+
+The GitHub-backed POC is a viable starting proposal, provided it implements explicit schemas, immutable history, atomic repository commits, optimistic concurrency, integrity validation, and mandatory session initialization.
+
+The production design should preserve the same memory contract while moving to a database-backed service with relational integrity, object storage, and a rebuildable search index.
+
+**The next implementation milestone should not be a larger AI agent. It should be a demonstrably reliable memory read/write/recovery cycle across two independent conversations.**
 
 ---
 
-# Final Answer
-
-## Is the architecture genuinely ready for a restricted POC?
-
-**Not in its current documented form.**
-
-It contains fundamental design gaps that should be resolved before implementing the proposed full vertical slice.
-
-The most important are:
-
-1. Immutable historical records are not yet consistently separated from mutable operational projections.
-2. Event ordering and project-wide historical snapshot consistency are not fully defined.
-3. Local fencing and approval transactions do not guarantee exactly-once external execution.
-4. Database-level project isolation has not been demonstrated by a complete schema constraint inventory.
-5. The proposed POC is too broad to isolate and prove the critical guarantees.
-
-A smaller POC is achievable after those corrections. It should begin with database-enforced project isolation, atomic aggregate/event persistence, immutable history, deterministic replay, and strict proposal validation.
-
-Only after that foundation is demonstrated should scheduling, worker execution, approval handling, and external-operation recovery be added.
-
-**The architecture is promising as a product direction, but it is not yet a sufficiently closed technical design to authorize the proposed POC without first resolving the critical defects above.**
-
----
-
-## Review boundaries and confidence
-
-- The Project Charter v0.1 was available for inspection.
-- The complete text of the three named technical architecture artifacts was not available for line-by-line verification.
-- Technical findings about the focused correction are based on its described mechanisms and the prior design details available in the conversation.
-- No repository changes were made.
-- No GitHub actions, files, branches, commits, issues, or pull requests were created or modified.
-- No implementation or tests were executed.
-- DEC-01 through DEC-05 remain unresolved and unchanged.
-- No production-readiness approval is given.
+**Document status:** PROPOSED — NOT APPROVED  
+**Implementation status:** NOT STARTED / NOT VERIFIED  
+**Acceptance tests:** SPECIFIED — NOT EXECUTED  
+**Owner decisions DEC-01 through DEC-05:** PRESERVED UNCHANGED
