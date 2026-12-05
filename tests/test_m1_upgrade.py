@@ -53,14 +53,14 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
     with psycopg.connect(admin_dsn, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
         conn.execute(
-            sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s IN ROLE pm_runtime").format(
-                sql.Identifier(runtime_role)
-            ), (runtime_password,),
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(runtime_role), sql.Literal(runtime_password)
+            ),
         )
         conn.execute(
-            sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s IN ROLE pm_verifier").format(
-                sql.Identifier(verifier_role)
-            ), (verifier_password,),
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_verifier").format(
+                sql.Identifier(verifier_role), sql.Literal(verifier_password)
+            ),
         )
 
     params = conninfo_to_dict(admin_dsn)
