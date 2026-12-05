@@ -321,3 +321,80 @@ def test_concurrent_distinct_database_identities_never_bleed(provision_test_iden
             assert actor == users["pm_runtime_other"]
         assert visible == 1
         assert hidden == 0
+
+
+
+def test_database_security_posture_table_owners_bypassrls_and_definers(
+    provision_test_identities,
+):
+    admin_dsn = os.environ["DATABASE_URL"]
+    with psycopg.connect(admin_dsn) as conn:
+        tables = conn.execute(
+            """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,r.rolname
+                 FROM pg_class c
+                 JOIN pg_namespace n ON n.oid=c.relnamespace
+                 JOIN pg_roles r ON r.oid=c.relowner
+                WHERE n.nspname='pm' AND c.relkind IN ('r','p')"""
+        ).fetchall()
+        assert tables
+        for name, enabled, forced, owner in tables:
+            assert owner == "pm_migrator", (name, owner)
+            if name not in {"database_identities", "tenant_bootstrap_state"}:
+                assert enabled and forced, (name, enabled, forced)
+
+        roles = conn.execute(
+            """SELECT rolname,rolsuper,rolbypassrls,rolcanlogin
+                 FROM pg_roles
+                WHERE rolname IN ('pm_migrator','pm_runtime','pm_verifier')"""
+        ).fetchall()
+        role_map = {row[0]: row[1:] for row in roles}
+        assert role_map["pm_migrator"] == (False, False, False)
+        assert role_map["pm_runtime"] == (False, False, False)
+        assert role_map["pm_verifier"] == (False, False, False)
+
+        unsafe_logins = conn.execute(
+            """SELECT rolname FROM pg_roles r
+                WHERE (pg_has_role(r.oid,'pm_runtime','member')
+                    OR pg_has_role(r.oid,'pm_verifier','member'))
+                  AND (rolsuper OR rolbypassrls)
+                  AND rolname NOT IN ('pm_runtime','pm_verifier')"""
+        ).fetchall()
+        assert unsafe_logins == []
+
+        definers = conn.execute(
+            """SELECT p.proname,r.rolname,p.proconfig
+                 FROM pg_proc p
+                 JOIN pg_namespace n ON n.oid=p.pronamespace
+                 JOIN pg_roles r ON r.oid=p.proowner
+                WHERE n.nspname='pm' AND p.prosecdef"""
+        ).fetchall()
+        assert definers
+        for name, owner, config in definers:
+            assert owner == "pm_migrator", (name, owner)
+            assert any(item.startswith("search_path=") for item in (config or [])), (name, config)
+
+        views = conn.execute(
+            """SELECT c.relname,c.relkind FROM pg_class c
+                 JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='pm' AND c.relkind IN ('v','m')"""
+        ).fetchall()
+        assert views == []
+
+        forbidden = [
+            ("pm_runtime", "pm.database_identities", "SELECT"),
+            ("pm_verifier", "pm.database_identities", "SELECT"),
+            ("pm_runtime", "pm.idempotency_requests", "SELECT"),
+            ("pm_verifier", "pm.idempotency_requests", "SELECT"),
+            ("pm_runtime", "pm.tenant_memberships", "INSERT"),
+            ("pm_runtime", "pm.tenant_memberships", "UPDATE"),
+            ("pm_runtime", "pm.tenant_memberships", "DELETE"),
+            ("pm_runtime", "pm.project_members", "INSERT"),
+            ("pm_runtime", "pm.project_members", "UPDATE"),
+            ("pm_runtime", "pm.project_members", "DELETE"),
+            ("pm_verifier", "pm.projects", "UPDATE"),
+            ("pm_verifier", "pm.evidence", "UPDATE"),
+        ]
+        for role, table, privilege in forbidden:
+            assert not conn.execute(
+                "SELECT has_table_privilege(%s,%s,%s)", (role, table, privilege)
+            ).fetchone()[0], (role, table, privilege)
