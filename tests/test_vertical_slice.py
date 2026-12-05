@@ -78,3 +78,47 @@ def test_project_membership_is_required(provision_test_identities):
                                    idempotency_key="p-" + uuid.uuid4().hex)
     outsider = ProjectManagerService(runtime_dsn=__import__("os").environ["PM_OTHER_DSN"])
     assert outsider.get_project_memory(uuid.UUID(project["project_id"])) is None
+
+
+
+def test_idempotency_rejects_reused_key_with_different_payload(provision_test_identities):
+    import psycopg
+
+    svc = ProjectManagerService()
+    key = "same-key-" + uuid.uuid4().hex
+    slug = "idem-" + uuid.uuid4().hex[:12]
+    svc.create_project("First payload", slug, "one", key)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        svc.create_project("Changed payload", slug, "two", key)
+
+
+def test_runtime_cannot_read_internal_tables_or_forge_verification(provision_test_identities):
+    import os
+    import psycopg
+
+    svc = ProjectManagerService()
+    project = svc.create_project("Protected", "protected-" + uuid.uuid4().hex[:12],
+                                 idempotency_key="p-" + uuid.uuid4().hex)
+    pid = uuid.UUID(project["project_id"])
+    evidence = svc.register_evidence(pid, "COMPLETION_PROOF", "Not yet verified", None,
+                                     expected_sequence=1, idempotency_key="e-" + uuid.uuid4().hex)
+    eid = uuid.UUID(evidence["evidence_id"])
+
+    with psycopg.connect(os.environ["PM_RUNTIME_DSN"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT * FROM pm.database_identities")
+    with psycopg.connect(os.environ["PM_RUNTIME_DSN"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT * FROM pm.idempotency_requests")
+    with psycopg.connect(os.environ["PM_RUNTIME_DSN"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "UPDATE pm.evidence SET verification_status='VERIFIED' WHERE id=%s",
+                (eid,),
+            )
+    with psycopg.connect(os.environ["PM_VERIFIER_DSN"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "UPDATE pm.evidence SET verification_status='VERIFIED' WHERE id=%s",
+                (eid,),
+            )
