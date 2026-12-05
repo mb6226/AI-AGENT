@@ -351,3 +351,121 @@ def test_ambiguous_legacy_owners_fail_closed_with_backup_and_transaction_rollbac
             )
             conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_a)))
             conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_b)))
+
+
+
+def test_fresh_single_identity_bootstrap_and_explicit_second_user_membership(
+    provision_test_identities,
+):
+    admin_dsn = os.environ["DATABASE_URL"]
+    db_name = "pm_m1_fresh_" + uuid.uuid4().hex[:12]
+    role_a = "pm_m1_fresh_a_" + uuid.uuid4().hex[:8]
+    role_b = "pm_m1_fresh_b_" + uuid.uuid4().hex[:8]
+    password_a = uuid.uuid4().hex + "Aa1!"
+    password_b = uuid.uuid4().hex + "Bb2!"
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(role_a), sql.Literal(password_a)
+            )
+        )
+    params = conninfo_to_dict(admin_dsn)
+    params["dbname"] = db_name
+    db_admin = make_conninfo(**params)
+    runtime_a = make_conninfo(**dict(params,user=role_a,password=password_a))
+    try:
+        _psql(db_admin, ROOT / "sql" / "0001_migration.sql")
+        with psycopg.connect(db_admin) as conn:
+            conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,'https://m1-fresh.invalid','user-a')""",
+                (user_a,),
+            )
+            conn.execute(
+                """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
+                   VALUES(%s,%s,'RUNTIME')""",
+                (role_a,user_a),
+            )
+            conn.execute(
+                """CREATE TABLE public.pm_schema_migrations(
+                     version text PRIMARY KEY,
+                     applied_at timestamptz NOT NULL DEFAULT clock_timestamp())"""
+            )
+            conn.execute(
+                "INSERT INTO public.pm_schema_migrations(version) VALUES('0001_initial')"
+            )
+        _psql(db_admin, ROOT / "sql" / "0002_tenant_foundation.sql")
+
+        service_a = ProjectManagerService(runtime_dsn=runtime_a)
+        first = service_a.create_project(
+            "First workspace project", "first-" + uuid.uuid4().hex[:12],
+            idempotency_key="first-" + uuid.uuid4().hex,
+        )
+        first_project = uuid.UUID(first["project_id"])
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
+            tenant_id = conn.execute(
+                "SELECT tenant_id FROM pm.projects WHERE id=%s", (first_project,)
+            ).fetchone()["tenant_id"]
+            owner_membership = conn.execute(
+                """SELECT role,status FROM pm.tenant_memberships
+                    WHERE tenant_id=%s AND user_id=%s""",
+                (tenant_id,user_a),
+            ).fetchone()
+        assert owner_membership == {"role":"TENANT_OWNER","status":"ACTIVE"}
+
+        # A second mapped DB identity cannot claim a second implicit Tenant.
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                    sql.Identifier(role_b), sql.Literal(password_b)
+                )
+            )
+        runtime_b = make_conninfo(**dict(params,user=role_b,password=password_b))
+        with psycopg.connect(db_admin) as conn:
+            conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,'https://m1-fresh.invalid','user-b')""",
+                (user_b,),
+            )
+            conn.execute(
+                """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
+                   VALUES(%s,%s,'RUNTIME')""",
+                (role_b,user_b),
+            )
+        service_b = ProjectManagerService(runtime_dsn=runtime_b)
+        with pytest.raises(PermissionError):
+            service_b.create_project(
+                "Unassigned user project", "unassigned-" + uuid.uuid4().hex[:12],
+                idempotency_key="unassigned-" + uuid.uuid4().hex,
+            )
+
+        # Once an administrator explicitly provisions Tenant Membership,
+        # the second user may create a Project in that Tenant.
+        with psycopg.connect(db_admin) as conn:
+            conn.execute(
+                """INSERT INTO pm.tenant_memberships
+                     (tenant_id,user_id,role,status,created_by)
+                   VALUES(%s,%s,'TENANT_MEMBER','ACTIVE',%s)""",
+                (tenant_id,user_b,user_a),
+            )
+        second = service_b.create_project(
+            "Explicitly assigned project", "assigned-" + uuid.uuid4().hex[:12],
+            idempotency_key="assigned-" + uuid.uuid4().hex,
+            tenant_id=tenant_id,
+        )
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
+            second_row = conn.execute(
+                "SELECT tenant_id,owner_user_id FROM pm.projects WHERE id=%s",
+                (uuid.UUID(second["project_id"]),),
+            ).fetchone()
+        assert second_row == {"tenant_id":tenant_id,"owner_user_id":user_b}
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name))
+            )
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_a)))
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_b)))
