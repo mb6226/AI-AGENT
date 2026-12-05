@@ -601,9 +601,12 @@ class ProjectManagerService:
                     (project_id,),
                 ).fetchall()
             events = conn.execute(
-                """SELECT event_id,project_sequence,event_type,aggregate_type,aggregate_id,
-                          aggregate_version,actor_user_id,payload,after_state,
-                          encode(event_hash,'hex') AS event_hash,recorded_at
+                """SELECT event_id,project_sequence,event_type,event_schema_version,
+                          aggregate_type,aggregate_id,aggregate_version,actor_user_id,
+                          session_id,payload,before_state,after_state,idempotency_key,
+                          correlation_id,recorded_at,
+                          encode(previous_event_hash,'hex') AS previous_event_hash,
+                          encode(event_hash,'hex') AS event_hash
                    FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
                 (project_id,),
             ).fetchall()
