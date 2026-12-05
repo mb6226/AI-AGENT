@@ -294,35 +294,50 @@ def test_concurrent_distinct_database_identities_never_bleed(provision_test_iden
     project_b_id = uuid.UUID(project_b["project_id"])
 
     def probe(dsn: str, expected_actor: uuid.UUID, visible_project: uuid.UUID,
-              hidden_project: uuid.UUID):
+              hidden_project: uuid.UUID, injected_actor: uuid.UUID):
+        # Reuse each authenticated connection across many short transactions.
+        # The service currently has no shared cross-user pool; each DB LOGIN
+        # retains its own physical connection and session_user.
+        observations = []
         with psycopg.connect(dsn, row_factory=dict_row) as conn:
-            actor = conn.execute("SELECT pm.authenticated_actor() AS actor").fetchone()["actor"]
-            visible = conn.execute(
-                "SELECT count(*) AS n FROM pm.projects WHERE id=%s", (visible_project,)
-            ).fetchone()["n"]
-            hidden = conn.execute(
-                "SELECT count(*) AS n FROM pm.projects WHERE id=%s", (hidden_project,)
-            ).fetchone()["n"]
-            return actor, visible, hidden
+            for _ in range(40):
+                with conn.transaction():
+                    conn.execute(
+                        "SELECT set_config('pm.actor_user_id',%s,true)",
+                        (str(injected_actor),),
+                    )
+                    actor = conn.execute(
+                        "SELECT pm.authenticated_actor() AS actor"
+                    ).fetchone()["actor"]
+                    visible = conn.execute(
+                        "SELECT count(*) AS n FROM pm.projects WHERE id=%s",
+                        (visible_project,),
+                    ).fetchone()["n"]
+                    hidden = conn.execute(
+                        "SELECT count(*) AS n FROM pm.projects WHERE id=%s",
+                        (hidden_project,),
+                    ).fetchone()["n"]
+                    observations.append((actor,visible,hidden))
+        return observations
 
-    jobs = []
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        for index in range(60):
-            if index % 2:
-                jobs.append(pool.submit(probe, owner_dsn, users["pm_runtime_test"],
-                                        project_a_id, project_b_id))
-            else:
-                jobs.append(pool.submit(probe, other_dsn, users["pm_runtime_other"],
-                                        project_b_id, project_a_id))
-    for index, future in enumerate(jobs):
-        actor, visible, hidden = future.result()
-        if index % 2:
-            assert actor == users["pm_runtime_test"]
-        else:
-            assert actor == users["pm_runtime_other"]
-        assert visible == 1
-        assert hidden == 0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        owner_future = pool.submit(
+            probe, owner_dsn, users["pm_runtime_test"], project_a_id,
+            project_b_id, users["pm_runtime_other"],
+        )
+        other_future = pool.submit(
+            probe, other_dsn, users["pm_runtime_other"], project_b_id,
+            project_a_id, users["pm_runtime_test"],
+        )
+        owner_observations = owner_future.result()
+        other_observations = other_future.result()
 
+    assert len(owner_observations) == 40
+    assert len(other_observations) == 40
+    assert all(actor == users["pm_runtime_test"] and visible == 1 and hidden == 0
+               for actor,visible,hidden in owner_observations)
+    assert all(actor == users["pm_runtime_other"] and visible == 1 and hidden == 0
+               for actor,visible,hidden in other_observations)
 
 
 def test_database_security_posture_table_owners_bypassrls_and_definers(
