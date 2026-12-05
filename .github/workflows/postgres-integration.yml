@@ -47,11 +47,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pg16-bin"
           cat > "$RUNNER_TEMP/pg16-bin/pg_dump" <<'EOF'
           #!/bin/sh
-          exec docker run --rm --network host -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" postgres:16 pg_dump "$@"
+          exec docker run --rm --user "$(id -u):$(id -g)" --network host -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" postgres:16 pg_dump "$@"
           EOF
           cat > "$RUNNER_TEMP/pg16-bin/pg_restore" <<'EOF'
           #!/bin/sh
-          exec docker run --rm --network host -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" postgres:16 pg_restore "$@"
+          exec docker run --rm --user "$(id -u):$(id -g)" --network host -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" postgres:16 pg_restore "$@"
           EOF
           chmod +x "$RUNNER_TEMP/pg16-bin/pg_dump" "$RUNNER_TEMP/pg16-bin/pg_restore"
           echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
