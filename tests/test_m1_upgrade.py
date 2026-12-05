@@ -140,7 +140,7 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
         )
 
         before_events = _event_integrity(db_admin, project_id)
-        with psycopg.connect(db_admin) as conn:
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
             before_counts = {
                 table: conn.execute(
                     sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
@@ -167,7 +167,7 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
 
         after_events = _event_integrity(db_admin, project_id)
         assert after_events == before_events
-        with psycopg.connect(db_admin) as conn:
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
             after_counts = {
                 table: conn.execute(
                     sql.SQL("SELECT count(*) AS n FROM pm.{}").format(sql.Identifier(table))
