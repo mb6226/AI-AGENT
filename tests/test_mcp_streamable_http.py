@@ -30,7 +30,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
 ):
     """A real SDK client initializes, discovers tools, writes and reads PostgreSQL."""
     from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
+    from mcp.client.streamable_http import streamable_http_client
 
     token = "test-mcp-bearer-" + uuid.uuid4().hex + "-secure"
     monkeypatch.setenv("PM_MCP_BEARER_TOKEN", token)
@@ -59,9 +59,9 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
         assert unauthenticated.status_code == 401
 
         async def exercise_protocol():
-            async with streamablehttp_client(
+            async with streamable_http_client(
                 endpoint, headers={"Authorization": f"Bearer {token}"}
-            ) as (read_stream, write_stream, _session_id):
+            ) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as client:
                     initialized = await client.initialize()
                     assert initialized.serverInfo.name == "ai-project-manager"
@@ -91,6 +91,26 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
                     assert str(memory["project"]["id"]) == project_id
                     assert len(memory["events"]) == 1
                     assert memory["events"][0]["event_type"] == "PROJECT_CREATED"
+
+                    session_result = await client.call_tool(
+                        "create_session",
+                        arguments={
+                            "project_id": project_id,
+                            "expected_sequence": 1,
+                            "idempotency_key": "mcp-session-" + uuid.uuid4().hex,
+                        },
+                    )
+                    session = _tool_payload(session_result)
+                    recovery_result = await client.call_tool(
+                        "recover_session",
+                        arguments={
+                            "project_id": project_id,
+                            "session_id": session["session_id"],
+                        },
+                    )
+                    recovered = _tool_payload(recovery_result)
+                    assert recovered["snapshot_id"] == session["snapshot_id"]
+                    assert recovered["state_json"]["memory_sequence"] == 1
                     return project_id
 
         project_id = asyncio.run(exercise_protocol())
