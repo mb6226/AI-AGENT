@@ -794,7 +794,7 @@ GRANT EXECUTE ON FUNCTION pm.verify_evidence(uuid,uuid,bigint,text,text,bytea,uu
 
 -- Final privilege/ownership checks. A login that can bypass RLS invalidates
 -- the tenant boundary even when every policy is correct.
-DO $
+DO $$
 DECLARE v_bad text;
 BEGIN
   SELECT string_agg(r.rolname,',') INTO v_bad
