@@ -64,9 +64,12 @@ def test_evidence_verification_idempotency_and_task_completion(provision_test_id
                                  method="independent integration verifier",
                                  idempotency_key=verify_key)
     assert replay == verified
+    started = svc.start_task(pid, uuid.UUID(task["task_id"]), expected_sequence=4,
+                             idempotency_key="s-" + uuid.uuid4().hex)
+    assert started["status"] == "IN_PROGRESS"
     completed = svc.complete_task(pid, uuid.UUID(task["task_id"]), eid,
-                                  expected_sequence=4, idempotency_key="c-" + uuid.uuid4().hex)
-    assert completed["version"] == 2
+                                  expected_sequence=5, idempotency_key="c-" + uuid.uuid4().hex)
+    assert completed["version"] == 3
 
 
 def test_project_membership_is_required(provision_test_identities):
