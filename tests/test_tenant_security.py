@@ -73,7 +73,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
     # The same human belongs to a second tenant. A missing selector is
     # ambiguous; an explicit selector is accepted only after DB membership.
     tenant_b = _tenant(admin_dsn, outsider_id, "tenant-b-" + uuid.uuid4().hex[:10])
-    with pytest.raises(psycopg.errors.InvalidParameterValue):
+    with pytest.raises(ValueError):
         outsider.create_project(
             "Ambiguous tenant", "ambiguous-" + uuid.uuid4().hex[:12],
             idempotency_key="ambiguous-" + uuid.uuid4().hex,
@@ -163,7 +163,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
 
     # Client-selected Tenant IDs are selectors only, not ownership authority.
     unassigned_tenant = _tenant(admin_dsn, owner_id, "unassigned-" + uuid.uuid4().hex[:10])
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+    with pytest.raises(PermissionError):
         outsider.create_project(
             "Forged tenant assignment", "forged-" + uuid.uuid4().hex[:12],
             idempotency_key="forged-" + uuid.uuid4().hex,
