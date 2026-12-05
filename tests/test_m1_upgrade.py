@@ -240,3 +240,114 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
             )
             conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
             conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(verifier_role)))
+
+
+
+def test_ambiguous_legacy_owners_fail_closed_with_backup_and_transaction_rollback(
+    provision_test_identities, tmp_path: Path
+):
+    """The migration must stop, preserve the pre-M1 backup, and leave 0001 intact."""
+    admin_dsn = os.environ["DATABASE_URL"]
+    db_name = "pm_m1_ambiguous_" + uuid.uuid4().hex[:12]
+    backup_path = tmp_path / "ambiguous-pre-m1.dump"
+    role_a = "pm_m1_amb_a_" + uuid.uuid4().hex[:8]
+    role_b = "pm_m1_amb_b_" + uuid.uuid4().hex[:8]
+    password_a = uuid.uuid4().hex + "Aa1!"
+    password_b = uuid.uuid4().hex + "Bb2!"
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(role_a), sql.Literal(password_a)
+            )
+        )
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(role_b), sql.Literal(password_b)
+            )
+        )
+
+    params = conninfo_to_dict(admin_dsn)
+    params["dbname"] = db_name
+    db_admin = make_conninfo(**params)
+    try:
+        _psql(db_admin, ROOT / "sql" / "0001_migration.sql")
+        with psycopg.connect(db_admin) as conn:
+            conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,'https://m1-ambiguous.invalid','owner-a'),
+                         (%s,'https://m1-ambiguous.invalid','owner-b')""",
+                (user_a,user_b),
+            )
+            conn.execute(
+                """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
+                   VALUES(%s,%s,'RUNTIME'),(%s,%s,'RUNTIME')""",
+                (role_a,user_a,role_b,user_b),
+            )
+            conn.execute(
+                """CREATE TABLE public.pm_schema_migrations(
+                     version text PRIMARY KEY,
+                     applied_at timestamptz NOT NULL DEFAULT clock_timestamp())"""
+            )
+            conn.execute(
+                "INSERT INTO public.pm_schema_migrations(version) VALUES('0001_initial')"
+            )
+            conn.execute("ALTER TABLE pm.projects DISABLE TRIGGER USER")
+            conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
+            project_a, project_b = uuid.uuid4(), uuid.uuid4()
+            conn.execute(
+                """INSERT INTO pm.projects(id,name,slug,owner_user_id)
+                   VALUES(%s,'Legacy A',%s,%s),(%s,'Legacy B',%s,%s)""",
+                (project_a,"legacy-a-"+uuid.uuid4().hex[:10],user_a,
+                 project_b,"legacy-b-"+uuid.uuid4().hex[:10],user_b),
+            )
+            conn.execute(
+                """INSERT INTO pm.project_members(project_id,user_id,role,added_by)
+                   VALUES(%s,%s,'OWNER',%s),(%s,%s,'OWNER',%s)""",
+                (project_a,user_a,user_a,project_b,user_b,user_b),
+            )
+            conn.execute("ALTER TABLE pm.projects ENABLE TRIGGER USER")
+            conn.execute("ALTER TABLE pm.project_members ENABLE TRIGGER USER")
+
+        env = dict(os.environ)
+        env.pop("DATABASE_URL_FILE", None)
+        env["DATABASE_URL"] = db_admin
+        env["PM_M1_BACKUP_PATH"] = str(backup_path)
+        result = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "migrate.sh")],
+            env=env, capture_output=True, text=True, timeout=240,
+        )
+        assert result.returncode != 0
+        assert "M1_BOOTSTRAP_AMBIGUOUS" in (result.stdout + result.stderr)
+        assert backup_path.is_file() and backup_path.stat().st_size > 0
+
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
+            assert conn.execute("SELECT to_regclass('pm.tenants') AS value").fetchone()["value"] is None
+            assert not conn.execute(
+                """SELECT EXISTS (
+                     SELECT 1 FROM information_schema.columns
+                      WHERE table_schema='pm' AND table_name='projects'
+                        AND column_name='tenant_id') AS present"""
+            ).fetchone()["present"]
+            projects = conn.execute(
+                "SELECT id,owner_user_id FROM pm.projects ORDER BY id"
+            ).fetchall()
+            memberships = conn.execute(
+                "SELECT project_id,user_id,role FROM pm.project_members ORDER BY project_id"
+            ).fetchall()
+            ledger = conn.execute(
+                "SELECT version FROM public.pm_schema_migrations ORDER BY version"
+            ).fetchall()
+        assert {row["id"] for row in projects} == {project_a,project_b}
+        assert {row["owner_user_id"] for row in projects} == {user_a,user_b}
+        assert len(memberships) == 2
+        assert ledger == [{"version":"0001_initial"}]
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name))
+            )
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_a)))
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_b)))
