@@ -520,7 +520,8 @@ class ProjectManagerService:
         with self._connection() as conn:
             row = conn.execute(
                 """SELECT s.id AS session_id,s.status,s.start_memory_sequence,
-                          snap.id AS snapshot_id,snap.event_hash,snap.state_json,snap.state_sha256
+                          snap.id AS snapshot_id,encode(snap.event_hash,'hex') AS event_hash,
+                          snap.state_json,encode(snap.state_sha256,'hex') AS state_sha256
                    FROM pm.sessions s
                    JOIN pm.memory_snapshots snap
                      ON snap.project_id=s.project_id AND snap.id=s.context_snapshot_id
