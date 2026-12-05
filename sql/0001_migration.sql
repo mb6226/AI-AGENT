@@ -1760,6 +1760,88 @@ FOR SELECT TO pm_runtime,pm_verifier
 USING(pm.has_project_role(project_id,pm.authenticated_actor(),
                           ARRAY['OWNER','EDITOR','VIEWER']));
 
+-- Runtime write policies. These policies complement the trigger guards:
+-- RLS decides whether a row can be targeted; triggers validate actor and
+-- immutable-history invariants for the actual mutation.
+CREATE POLICY snapshots_runtime_insert ON pm.memory_snapshots
+FOR INSERT TO pm_runtime
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY sessions_runtime_insert ON pm.sessions
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    user_id=pm.authenticated_actor()
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+CREATE POLICY sessions_runtime_update ON pm.sessions
+FOR UPDATE TO pm_runtime
+USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY objectives_runtime_insert ON pm.objectives
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    created_by=pm.authenticated_actor()
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+CREATE POLICY objectives_runtime_update ON pm.objectives
+FOR UPDATE TO pm_runtime
+USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY decisions_runtime_insert ON pm.decisions
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    created_by=pm.authenticated_actor()
+    AND status='PROPOSED'
+    AND approved_by IS NULL
+    AND approved_at IS NULL
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+CREATE POLICY decisions_runtime_update ON pm.decisions
+FOR UPDATE TO pm_runtime
+USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY tasks_runtime_insert ON pm.tasks
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    created_by=pm.authenticated_actor()
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+CREATE POLICY tasks_runtime_update ON pm.tasks
+FOR UPDATE TO pm_runtime
+USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY evidence_runtime_insert ON pm.evidence
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    created_by=pm.authenticated_actor()
+    AND verification_status IN ('UNVERIFIED','USER_REPORTED')
+    AND verified_by IS NULL AND verified_at IS NULL AND verification_method IS NULL
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+CREATE POLICY evidence_runtime_update ON pm.evidence
+FOR UPDATE TO pm_runtime
+USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY events_runtime_insert ON pm.memory_events
+FOR INSERT TO pm_runtime
+WITH CHECK (
+    actor_user_id=pm.authenticated_actor()
+    AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR'])
+);
+
+CREATE POLICY event_refs_runtime_insert ON pm.event_evidence_refs
+FOR INSERT TO pm_runtime
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
+CREATE POLICY task_evidence_runtime_insert ON pm.task_evidence
+FOR INSERT TO pm_runtime
+WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+
 -- --------------------------------------------------------------------------
 -- 18. Ownership, revokes and grants
 -- --------------------------------------------------------------------------
