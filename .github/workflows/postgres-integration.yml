@@ -31,6 +31,7 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/project_manager_test
+      PM_M1_BACKUP_PATH: ${{ runner.temp }}/pre-m1.dump
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
