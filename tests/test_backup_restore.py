@@ -82,9 +82,9 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         assert recovered is not None
         assert recovered["project"]["name"] == source["project"]["name"]
         assert recovered["project"]["description"] == source["project"]["description"]
-        assert [x["id"] for x in recovered["objectives"]] == [objective["objective_id"]]
-        assert [x["id"] for x in recovered["tasks"]] == [task["task_id"]]
-        assert [x["id"] for x in recovered["decisions"]] == [decision["decision_id"]]
+        assert [str(x["id"]) for x in recovered["objectives"]] == [objective["objective_id"]]
+        assert [str(x["id"]) for x in recovered["tasks"]] == [task["task_id"]]
+        assert [str(x["id"]) for x in recovered["decisions"]] == [decision["decision_id"]]
         assert [x["id"] for x in recovered["evidence"]] == [evidence["evidence_id"]]
         assert len(recovered["events"]) == len(source["events"]) == 6
         assert [x["event_hash"] for x in recovered["events"]] == [
