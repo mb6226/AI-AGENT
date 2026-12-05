@@ -224,6 +224,13 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
             conn.execute("ALTER TABLE pm.event_evidence_refs ENABLE TRIGGER USER")
             conn.execute("ALTER TABLE pm.task_evidence ENABLE TRIGGER USER")
 
+    # Avoid leaking extra active memberships into the session-scoped fixture.
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
+        conn.execute(
+            "UPDATE pm.tenants SET status='DELETED',updated_by=%s WHERE id IN (%s,%s)",
+            (owner_id, tenant_b, unassigned_tenant),
+        )
+
 
 def test_revocation_and_tenant_suspension_are_immediate(provision_test_identities):
     users = provision_test_identities
@@ -338,6 +345,12 @@ def test_concurrent_distinct_database_identities_never_bleed(provision_test_iden
                for actor,visible,hidden in owner_observations)
     assert all(actor == users["pm_runtime_other"] and visible == 1 and hidden == 0
                for actor,visible,hidden in other_observations)
+
+    with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
+        conn.execute(
+            "UPDATE pm.tenants SET status='DELETED',updated_by=%s WHERE id=%s",
+            (users["pm_runtime_test"], tenant_b),
+        )
 
 
 def test_database_security_posture_table_owners_bypassrls_and_definers(
