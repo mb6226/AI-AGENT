@@ -278,6 +278,8 @@ DECLARE
   v_count bigint;
   v_tenant uuid;
   v_initialized boolean;
+  v_runtime_count bigint;
+  v_runtime_user uuid;
 BEGIN
   v_actor:=pm.require_runtime_identity();
   IF p_tenant IS NOT NULL THEN
@@ -300,8 +302,20 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('pm:m1:bootstrap-tenant',0));
   SELECT initialized INTO v_initialized
     FROM pm.tenant_bootstrap_state WHERE singleton FOR UPDATE;
-  IF v_initialized THEN
+  IF v_initialized OR EXISTS (SELECT 1 FROM pm.tenants) THEN
     RAISE EXCEPTION 'ACTIVE_TENANT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501';
+  END IF;
+
+  -- Never let the first request arbitrarily claim an existing deployment.
+  -- Bootstrap is allowed only when trusted DB identity records prove that
+  -- exactly one enabled RUNTIME human exists and it is the current actor.
+  SELECT count(DISTINCT user_id),min(user_id::text)::uuid
+    INTO v_runtime_count,v_runtime_user
+    FROM pm.database_identities
+   WHERE enabled AND identity_kind='RUNTIME';
+  IF v_runtime_count<>1 OR v_runtime_user IS DISTINCT FROM v_actor THEN
+    RAISE EXCEPTION 'TENANT_BOOTSTRAP_AMBIGUOUS: exactly one enabled RUNTIME identity is required'
+      USING ERRCODE='42501';
   END IF;
 
   v_tenant:=public.gen_random_uuid();
