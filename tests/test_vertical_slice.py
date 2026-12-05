@@ -8,9 +8,10 @@ from project_manager import ProjectManagerService
 def test_project_memory_session_snapshot_and_replay(provision_test_identities):
     svc = ProjectManagerService()
     key = "project-create-" + str(uuid.uuid4())
-    created = svc.create_project("Persistent Memory", "memory-" + uuid.uuid4().hex[:12],
+    slug = "memory-" + uuid.uuid4().hex[:12]
+    created = svc.create_project("Persistent Memory", slug,
                                  "integration test", key)
-    replay = svc.create_project("Persistent Memory", "memory-" + uuid.uuid4().hex[:12],
+    replay = svc.create_project("Persistent Memory", slug,
                                 "integration test", key)
     assert replay["project_id"] == created["project_id"]
     project_id = uuid.UUID(created["project_id"])
