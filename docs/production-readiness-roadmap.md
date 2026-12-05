@@ -71,11 +71,38 @@ Decide and record:
 
 **Exit gate:** Provider and identity model selected before implementation begins.
 
+### M0.5 — Product model and tenant policy approval gate
+
+**Priority:** P0  
+**Status:** BLOCKED — product-owner approval required  
+**Dependencies:** M0 architecture package
+
+Before M1 schema work begins, the product owner must explicitly approve the target product model (A personal, B internal/team, or C B2B SaaS), tenant ownership semantics, multiple-tenant membership, one-tenant-per-project, explicit project membership, tenant-admin boundaries, project ownership transfer, tenant suspension/deletion, and the initial bootstrap tenant. The recommendation package is in:
+
+- docs/product-model-evaluation.md
+- docs/product-architecture-decisions.md
+- docs/tenant-and-project-authorization-model.md
+- docs/evidence-verification-governance.md
+- docs/m1-implementation-specification.md
+- docs/pre-m1-open-questions-and-risks.md
+
+No recommendation is approved by this roadmap. M1 must not start until the product owner records an explicit decision. If Model A or B is selected, redesign M1 scope rather than implementing a B2B tenant model by assumption.
+
+**Acceptance criteria:**
+
+1. Product owner selects Model A, B or C in writing.
+2. Tenant/project ownership and membership semantics are explicitly approved or amended.
+3. Existing-project bootstrap tenant and ownership mapping are confirmed.
+4. Evidence review policy is accepted as future scope or separately approved.
+5. Security owner reviews the proposed tenant/RLS boundary and M1 negative-test plan.
+
+**Exit gate:** Product architecture decisions are explicitly approved; otherwise M1 remains blocked.
+
 ### M1 — Tenant and membership data model
 
 **Priority:** P0  
 **Status:** BACKLOG  
-**Dependencies:** M0
+**Dependencies:** M0, M0.5 product approval gate
 
 Add a new versioned migration; never edit applied migration 0001.
 

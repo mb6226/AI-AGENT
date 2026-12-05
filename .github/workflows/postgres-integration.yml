@@ -100,6 +100,57 @@ jobs:
           grep -q 'RECOMMENDED' docs/m0-architecture-decisions.md
           grep -q 'UNRESOLVED' docs/m0-open-questions-and-risks.md
           grep -q 'DEC-01 through DEC-05' docs/m0-architecture-decisions.md
+      - name: Validate pre-M1 product architecture package and internal links
+        run: |
+          set -eu
+          docs="
+          docs/product-model-evaluation.md
+          docs/product-architecture-decisions.md
+          docs/tenant-and-project-authorization-model.md
+          docs/evidence-verification-governance.md
+          docs/m1-implementation-specification.md
+          docs/pre-m1-open-questions-and-risks.md
+          "
+          for doc in $docs; do
+            test -s "$doc"
+            grep -q '^# ' "$doc"
+            grep -qi 'status' "$doc"
+            echo "validated $doc ($(wc -l < "$doc") lines)"
+          done
+          grep -q 'B2B multi-tenant SaaS' docs/product-architecture-decisions.md
+          grep -q 'UNRESOLVED' docs/pre-m1-open-questions-and-risks.md
+          grep -q 'session_user' docs/tenant-and-project-authorization-model.md
+          grep -q 'submitter' docs/evidence-verification-governance.md
+          grep -q 'rollback' docs/m1-implementation-specification.md
+          grep -q 'M0.5' docs/production-readiness-roadmap.md
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          files = [
+              Path("docs/product-model-evaluation.md"),
+              Path("docs/product-architecture-decisions.md"),
+              Path("docs/tenant-and-project-authorization-model.md"),
+              Path("docs/evidence-verification-governance.md"),
+              Path("docs/m1-implementation-specification.md"),
+              Path("docs/pre-m1-open-questions-and-risks.md"),
+              Path("docs/production-readiness-roadmap.md"),
+          ]
+          failures = []
+          for source in files:
+              body = source.read_text(encoding="utf-8")
+              for target in re.findall(r"(?<!!)\[[^\]]+\]\(([^)]+)\)", body):
+                  if target.startswith(("https://", "http://", "mailto:", "#")):
+                      continue
+                  path = target.split("#", 1)[0].split("?", 1)[0]
+                  if not path:
+                      continue
+                  resolved = (source.parent / path).resolve()
+                  if not resolved.is_file():
+                      failures.append(f"{source}: missing internal link {target}")
+          if failures:
+              raise SystemExit("\\n".join(failures))
+          print(f"validated internal markdown links in {len(files)} documents")
+          PY
       - name: Compile application and tests
         run: python -m compileall -q src tests
       - name: Validate production shell scripts and Compose configuration
