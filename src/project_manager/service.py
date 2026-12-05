@@ -603,3 +603,97 @@ class ProjectManagerService:
                 (project_id, session_id),
             ).fetchone()
             return row
+
+
+    def check_database(self) -> None:
+        """Fail readiness when the configured runtime database is unreachable."""
+        with self._connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+
+    def get_project_recovery(self, project_id: uuid.UUID) -> dict[str, Any] | None:
+        """Build a database-only continuation package for a fresh conversation.
+
+        The complete event history and all current projections remain authoritative.
+        The latest session snapshot is included as a checkpoint, never as a replacement
+        for history. Risk tracking and project-level status are explicitly reported as
+        unsupported because the current schema has no corresponding domain records.
+        """
+        overview = self.get_project_overview(project_id)
+        if overview is None:
+            return None
+
+        with self._connection() as conn:
+            latest = conn.execute(
+                """SELECT s.id AS session_id,s.status,s.start_memory_sequence,
+                          s.started_at,s.ended_at,snap.id AS snapshot_id,
+                          snap.memory_sequence AS snapshot_memory_sequence,
+                          encode(snap.event_hash,'hex') AS event_hash,
+                          snap.state_json,
+                          encode(snap.state_sha256,'hex') AS state_sha256,
+                          (snap.state_sha256 =
+                           public.digest(convert_to(snap.state_json::text,'UTF8'),'sha256'))
+                            AS snapshot_hash_valid,
+                          (snap.memory_sequence=0 AND snap.event_hash IS NULL)
+                          OR EXISTS (
+                              SELECT 1 FROM pm.memory_events e
+                               WHERE e.project_id=s.project_id
+                                 AND e.project_sequence=snap.memory_sequence
+                                 AND e.event_hash=snap.event_hash
+                          ) AS snapshot_event_anchor_valid
+                   FROM pm.sessions s
+                   JOIN pm.memory_snapshots snap
+                     ON snap.project_id=s.project_id AND snap.id=s.context_snapshot_id
+                   WHERE s.project_id=%s
+                   ORDER BY s.started_at DESC,s.id DESC
+                   LIMIT 1""",
+                (project_id,),
+            ).fetchone()
+
+        tasks = overview["tasks"]
+        blockers = [task for task in tasks if task["status"] == "BLOCKED"]
+        in_progress = [task for task in tasks if task["status"] == "IN_PROGRESS"]
+        ready = [task for task in tasks if task["status"] == "READY"]
+        next_actions = [
+            {"type": "CONTINUE_TASK", "task_id": str(task["id"]),
+             "title": task["title"], "reason": "Task is already IN_PROGRESS"}
+            for task in in_progress
+        ] + [
+            {"type": "START_TASK", "task_id": str(task["id"]),
+             "title": task["title"], "reason": "Task is READY"}
+            for task in ready
+        ]
+
+        snapshot_valid = bool(latest and latest["snapshot_hash_valid"]
+                              and latest["snapshot_event_anchor_valid"])
+        project = overview["project"]
+        overview["recovery"] = {
+            "project_status": "NOT_TRACKED_BY_CURRENT_SCHEMA",
+            "risk_register": {
+                "supported": False,
+                "items": [],
+                "limitation": "No first-class project risk table or lifecycle exists yet.",
+            },
+            "blockers": blockers,
+            "next_recommended_actions": next_actions[:10],
+            "latest_session": latest,
+            "latest_session_snapshot_valid": snapshot_valid if latest else None,
+            "history": {
+                "event_count": len(overview["events"]),
+                "latest_project_sequence": project["memory_sequence"],
+                "complete_event_history_included": True,
+            },
+        }
+        overview["continuation_summary"] = (
+            f"Project {project['name']} (ID {project['id']}) has "
+            f"{len(overview['events'])} persisted events through sequence "
+            f"{project['memory_sequence']}. It has {len(overview['objectives'])} "
+            f"objectives, {len(tasks)} tasks, {len(overview['decisions'])} decisions, "
+            f"and {len(overview['evidence'])} evidence records. "
+            f"{len(blockers)} tasks are blocked and {len(in_progress)} are in progress. "
+            + ("The latest session snapshot passed its content-hash and event-anchor checks. "
+               if latest and snapshot_valid else
+               "No valid latest-session snapshot is available. ")
+            + "The full immutable event history and current project projections are included. "
+            "Project status and a first-class risk register are not tracked by the current schema."
+        )
+        return overview
