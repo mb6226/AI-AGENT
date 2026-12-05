@@ -76,12 +76,12 @@ REVOKE ALL ON pm.tenant_bootstrap_state FROM PUBLIC,pm_runtime,pm_verifier;
 CREATE FUNCTION pm.mark_tenant_bootstrap_initialized()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER trg_tenant_bootstrap_initialized
 AFTER INSERT ON pm.tenants
 FOR EACH ROW EXECUTE FUNCTION pm.mark_tenant_bootstrap_initialized();
@@ -106,7 +106,7 @@ ALTER TABLE pm.project_members
 CREATE OR REPLACE FUNCTION pm.aggregate_state(p_project uuid,p_type text,p_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 DECLARE v jsonb;
 BEGIN
   CASE p_type
@@ -132,7 +132,7 @@ BEGIN
   END CASE;
   RETURN v;
 END;
-$;
+$$;
 
 -- Legacy data updates must not invoke application-actor guards: the migration
 -- runs under the trusted administrator, not an end-user session_user.
@@ -387,7 +387,7 @@ $$;
 CREATE FUNCTION pm.prevent_project_owner_tenant_revocation()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   -- Trusted DB administrators are the break-glass boundary; application
   -- callers cannot mutate this table directly and future management functions
@@ -405,7 +405,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER trg_tenant_membership_owner_guard
 BEFORE UPDATE OF status OR DELETE ON pm.tenant_memberships
 FOR EACH ROW EXECUTE FUNCTION pm.prevent_project_owner_tenant_revocation();
