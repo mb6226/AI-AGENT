@@ -1,2950 +1,2841 @@
 # AI Project Manager
-# Corrected Technical Architecture v0.2
+# Focused Technical Correction to Corrected Technical Architecture v0.2
 
-**Document status:** PROPOSED — NOT APPROVED  
-**Version:** 0.2  
-**Supersedes:** Proposed Technical Architecture v0.1, as a design proposal only  
-**Review basis:** Independent Technical Architecture Review v0.1  
-**Project Charter:** v0.1 — DRAFT, NOT APPROVED  
-**Repository:** `mb6226/AI-AGENT`  
-**Implementation status:** NOT STARTED / NOT VERIFIED  
-**Architecture approval:** PENDING PROJECT OWNER DECISION  
-**External modifications:** NONE
+**Document status:** DESIGN CORRECTION — NOT IMPLEMENTED  
+**Architecture approval:** NOT APPROVED  
+**Implementation status:** NOT VERIFIED  
+**Scope:** Event consistency, database integrity, health persistence, scheduling, agent contracts, worker fencing, approval/execution consistency, historical reconstruction, and final consistency audit.
 
 ---
 
-# Document conventions and evidence classification
+# A. Defect-by-Defect Resolution Matrix
 
-This document distinguishes five information classes:
+The following matrix defines what this correction changes, where the correction belongs, and how it must be tested.
 
-| Classification | Meaning |
-|---|---|
-| VERIFIED | Directly supported by inspected evidence or an executed verification. |
-| USER_REPORTED | Explicitly stated by the project owner but not independently verified. |
-| ASSUMPTION | A temporary design assumption that must be validated. |
-| UNKNOWN | Information not established by available evidence. |
-| PROPOSED | A design decision recommended by this architecture but not yet approved. |
+| ID | Defect | Correction incorporated | Architecture section | Acceptance test | Remaining limitation |
+|---|---|---|---|---|---|
+| COR-01 | Aggregate-version uniqueness conflicts with multiple events per transition | One aggregate version per committed state transition; multiple events are ordered by `event_index` within that version | C | AT-EVT-01, AT-EVT-02 | Database-specific transaction and sequence implementation must be validated |
+| COR-02 | Project-scoped foreign keys do not consistently prevent cross-project references | Every referenced project-scoped entity has `UNIQUE(project_id,id)`; relationships use composite foreign keys | B | AT-DB-01 | Some external-provider references cannot be protected by relational foreign keys |
+| COR-03 | Project-to-baseline relationship is incomplete | Project's current baseline uses a composite FK to a baseline belonging to the same project | B | AT-DB-02 | Baseline activation policy remains a domain rule |
+| COR-04 | Health assessments lack a complete persistent and historical model | Immutable assessment snapshots, evidence links, ruleset versions, baseline references, and append-only overrides | D | AT-HLT-01, AT-HLT-02 | Historical accuracy depends on preserving all referenced inputs and rulesets |
+| COR-05 | Scheduling does not define a complete temporal solver | Calendar-aware temporal constraint model, feasibility rules, cycle evaluation, and separate POC/production scopes | E | AT-SCH-01 through AT-SCH-05 | Production solver and calendar semantics require implementation benchmarking |
+| COR-06 | Agent schemas are insufficiently strict | Versioned JSON Schemas with typed nested objects, operation-specific payloads, and cross-field validation | F | AT-AGT-01 through AT-AGT-04 | JSON Schema alone cannot enforce authorization or database-dependent validity |
+| COR-07 | Worker leases do not prevent stale workers from writing | Monotonically increasing fencing tokens, compare-and-swap updates, and centralized external dispatch | G | AT-WRK-01 through AT-WRK-04 | A provider call already dispatched cannot necessarily be cancelled |
+| COR-08 | Approval consumption and external execution are not transactionally coherent | Approval is bound to one immutable operation; it is consumed atomically with durable dispatch intent | H | AT-APR-01 through AT-APR-05 | External provider outcomes can remain ambiguous until reconciled |
+| COR-09 | Historical reconstruction lacks an exact algorithm | Aggregate event order, global recorded position, valid-time facts, correction events, and deterministic replay | I | AT-HIS-01 through AT-HIS-04 | Cross-system facts are only as complete as their recorded provenance |
+| COR-10 | The previous design may imply stronger guarantees than external providers support | Explicit local versus external idempotency boundaries; no assumption of GitHub exactly-once execution | G, H, K | AT-EXT-01, AT-EXT-02 | Provider-specific conditional writes and read-back capabilities vary |
 
-The following classifications apply:
+**Resolution classification**
 
-- **VERIFIED:** The earlier repository inspection found `mb6226/AI-AGENT` to be an empty Git repository at that inspection time.
-- **USER_REPORTED:** The owner wants an AI Project Manager covering planning, task and milestone management, dependencies, progress, risks, decisions, reporting, and GitHub integration.
-- **UNKNOWN:** The final product interface, technology stack, hosting environment, user model, data governance policy, GitHub permission policy, automation scope, budget, deadline, and service levels.
-- **PROPOSED:** The architecture, data model, contracts, workflows, security controls, and acceptance tests specified below.
-
-A design requirement is not an implementation result. A test definition is not evidence that a test passed.
-
----
-
-# A. Executive architecture summary
-
-## A1. Architecture objective
-
-Build an evidence-driven project-management system that can:
-
-1. Represent projects, objectives, deliverables, milestones, tasks, dependencies, risks, issues, and decisions.
-2. Maintain explicit, auditable state transitions.
-3. Distinguish reported progress from independently supported completion.
-4. Store evidence separately from claims and evaluations.
-5. Calculate schedules using explicit dependency and calendar semantics.
-6. Coordinate AI agents through validated proposals rather than unrestricted database writes.
-7. Require authorization for protected operations.
-8. Execute external operations through durable, recoverable operation records.
-9. Reconstruct what the system knew and what was valid at a historical time.
-10. Produce reports whose claims can be traced to evidence, rules, and source records.
-
-## A2. Core architectural principle
-
-**Agents propose. Domain services validate. Approval services authorize. Execution services perform. Evidence and events record what happened.**
-
-No general-purpose AI agent may directly mutate protected project-management tables or directly execute a protected GitHub write.
-
-An agent-generated recommendation is not a state change.
-
-An approval is not proof of successful execution.
-
-An API success response is not, by itself, proof that the intended external state was achieved.
-
-A task marked DONE must satisfy its mandatory completion criteria using valid, relevant evidence.
-
-## A3. Corrected architecture layers
-
-| Layer | Responsibility |
-|---|---|
-| Interface and API | Accept user commands, display state, collect approvals, expose reports. |
-| Identity and Authorization | Authenticate actors and authorize every project-scoped operation. |
-| Orchestration | Coordinate workflows and specialized agents. |
-| Agent Execution Manager | Manage bounded, versioned, retryable agent executions. |
-| Domain Services | Validate and apply project, task, milestone, risk, issue, and decision changes. |
-| Evidence Registry | Store immutable artifacts and observations, versioned claims, evidence links, and evaluations. |
-| Scheduling Engine | Validate dependencies, calendars, baselines, forecasts, and schedule feasibility. |
-| Approval Engine | Bind approvals to exact operation payloads and policy versions. |
-| External Operation Executor | Perform authorized GitHub or other external operations. |
-| Event and Audit Services | Persist domain events, outbox records, inbox deduplication, and audit history. |
-| Reporting Service | Generate traceable reports from consistent historical snapshots. |
-| Infrastructure Adapters | Database, queue, object storage, AI provider, GitHub, monitoring, and backup integrations. |
-
-## A4. Architecture approval status
-
-The v0.2 design addresses the 16 critical and high findings from the independent review at design level.
-
-This does not establish that:
-
-- the design has been implemented;
-- the proposed database constraints have been executed;
-- the scheduling algorithm has been validated;
-- external-operation recovery has been tested;
-- security controls have been independently assessed;
-- performance or operational targets have been met.
-
-**Architecture approval remains the project owner's decision.**
+- **Design corrected:** The proposed model is sufficiently precise to implement and test.
+- **Implementation verified:** Requires actual code and test evidence. None is claimed here.
+- **Owner-dependent:** Requires a decision under DEC-01 through DEC-05.
+- **Residual technical risk:** Remains explicitly identified in Section K.
 
 ---
 
-# B. Corrected component architecture
-
-## B1. Component responsibilities and write permissions
-
-| Component | Reads | Writes | Must not do |
-|---|---|---|---|
-| Interface/API | Authorized project data | User commands and approval requests | Bypass domain validation |
-| Orchestrator | Project snapshots, agent results, events | Execution requests and workflow records | Directly modify protected domain entities |
-| Agent Execution Manager | Agent jobs and context snapshots | Agent execution lifecycle and messages | Treat an agent response as an authorized mutation |
-| Planning Agent | Project context and constraints | Planning proposals | Write tasks or milestones directly |
-| Progress Agent | Tasks, criteria, evidence, events | Progress and evidence proposals | Declare completion without domain validation |
-| Risk Agent | Project events and evidence | Risk and issue proposals | Silently close or downgrade blockers |
-| Decision Agent | Decision records and project context | Decision proposals | Make owner-reserved decisions |
-| Scheduling Agent | Tasks, dependencies, calendars | Schedule proposals | Commit baselines without authorization |
-| Evidence Registry | Evidence, claims, observations | Evidence and evaluation records | Rewrite historical evidence |
-| Domain Services | Validated project state | Domain entities and domain events | Accept unvalidated agent output |
-| Scheduling Engine | Schedule inputs | Schedule calculations and forecasts | Treat missing durations as zero |
-| Approval Engine | Actor, policy, payload, approval records | Approval state and approval events | Authorize a changed payload |
-| External Operation Executor | Approved operation and provider state | External resources and operation records | Execute without fresh authorization |
-| Event Publisher | Outbox records | Queue messages | Assume publication occurs exactly once |
-| Event Consumers | Queue messages and inbox | Consumer-specific state | Process duplicate events as new commands |
-| Reporting Service | Versioned snapshots and evidence | Report records and report items | Present unsupported conclusions as facts |
-
-## B2. Command and query separation
-
-The architecture uses a logical command/query separation.
-
-**Queries** return authorized, versioned information.
-
-**Commands** request a domain transition.
-
-A command must contain:
-
-- command ID;
-- project ID;
-- actor identity;
-- target entity ID;
-- expected entity version;
-- requested operation;
-- request timestamp;
-- correlation ID;
-- relevant evidence references;
-- approval reference, where required.
-
-A command is rejected if its expected version is stale, its actor is unauthorized, its evidence is invalid, or its transition preconditions fail.
-
-## B3. Protected write boundary
-
-Only domain services may modify protected project-management aggregates.
-
-Only the approval service may change approval state.
-
-Only the external-operation executor may execute approved external operations.
-
-Agents receive read access to authorized snapshots and permission to submit proposals. They do not receive general database credentials or unrestricted network credentials.
-
-## B4. Conditional infrastructure alternatives
-
-The following are interface-level architectural contracts, not owner decisions:
-
-| Concern | Conditional alternatives |
-|---|---|
-| Database | Relational database with transactions and foreign keys; if a selected store cannot enforce required constraints, an equivalent consistency layer must be demonstrated before approval. |
-| Queue | Managed message broker or database-backed queue. Both must support durable delivery or a recoverable polling mechanism. |
-| Object storage | Versioned object storage or immutable content-addressed storage. |
-| Deployment | Hosted service, self-hosted service, or platform-native application, subject to DEC-01 and DEC-02. |
-| User identity | Single-user identity model or multi-user identity and membership model, subject to DEC-03. |
-| GitHub integration | Read-only or explicitly authorized writes, subject to DEC-04. |
-| Background execution | Scheduled workers or event-triggered workers, subject to DEC-05. |
-
-A selected technology must satisfy the invariants in this document. The document does not approve a particular vendor or stack.
-
----
-
-# C. Complete core data model
-
-## C1. Data-model conventions
-
-The following is a logical relational model with PostgreSQL-style reference types.
-
-**This is a proposed schema specification, not executed DDL.**
-
-Reference types:
-
-- `UUID`: globally unique identifier.
-- `TEXT`: variable-length text.
-- `VARCHAR(n)`: bounded text.
-- `BOOLEAN`: true/false.
-- `INTEGER`: integer.
-- `BIGINT`: large integer.
-- `NUMERIC(p,s)`: fixed-precision numeric value.
-- `DATE`: calendar date.
-- `TIMESTAMPTZ`: timestamp with time zone.
-- `JSON`: structured document.
-- `JSONB`: indexed structured document in a compatible relational implementation.
-- `BYTEA`: binary content or hash, where applicable.
-
-Unless otherwise stated, every mutable aggregate table has:
-
-- `id UUID PRIMARY KEY`;
-- `created_at TIMESTAMPTZ NOT NULL`;
-- `updated_at TIMESTAMPTZ NOT NULL`;
-- `version BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1)`.
-
-All timestamps are stored as instants with explicit time-zone semantics. Calendar-local dates and working-time calculations additionally preserve their calendar and time-zone identifiers.
-
-### Project isolation rule
-
-Every project-owned record carries `project_id`.
-
-Relationships between project-owned entities use composite foreign keys:
-
-`FOREIGN KEY (project_id, related_id) REFERENCES related_table(project_id, id)`
-
-Each referenced parent table must declare:
-
-`UNIQUE(project_id, id)`
-
-This prevents an entity in project A from referencing an entity in project B.
-
-For multi-tenant deployment, a future tenant identifier must be added to all project-scoped keys and authorization checks. That extension depends on DEC-03. It must not be approximated by relying on UUID unpredictability.
-
-## C2. Identity and project tables
-
-### `users`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| external_identity_issuer | TEXT | Yes | |
-| external_subject_id | TEXT | Yes | |
-| display_name | VARCHAR(200) | No | |
-| email | VARCHAR(320) | Yes | |
-| account_status | VARCHAR(20) | No | ACTIVE, DISABLED, INVITED |
-| created_at | TIMESTAMPTZ | No | |
-| updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Unique constraints:
-
-- `UNIQUE(external_identity_issuer, external_subject_id)` when both are non-null.
-- Email uniqueness is not assumed unless the identity model requires it.
-
-### `projects`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| name | VARCHAR(200) | No | |
-| description | TEXT | Yes | |
-| lifecycle_state | VARCHAR(24) | No | Project lifecycle enum |
-| delivery_health | VARCHAR(20) | No | Health enum |
-| health_ruleset_version | VARCHAR(40) | Yes | |
-| baseline_id | UUID | Yes | FK to project baseline, added after baseline table creation |
-| owner_user_id | UUID | Yes | FK users |
-| timezone | VARCHAR(100) | No | Valid IANA time-zone identifier |
-| archived_at | TIMESTAMPTZ | Yes | |
-| created_at | TIMESTAMPTZ | No | |
-| updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Constraints:
-
-- `UNIQUE(id)` and `UNIQUE(id, owner_user_id)` are not substitutes for membership authorization.
-- `lifecycle_state` and `delivery_health` are independently maintained.
-- `delivery_health = UNKNOWN` is the initial default.
-- `baseline_id` must reference a baseline belonging to the same project.
-
-### `project_memberships`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| project_id | UUID | No | FK projects |
-| user_id | UUID | No | FK users |
-| role | VARCHAR(30) | No | Project role enum |
-| membership_state | VARCHAR(20) | No | ACTIVE, SUSPENDED, REVOKED |
-| granted_by_user_id | UUID | Yes | FK users |
-| granted_at | TIMESTAMPTZ | No | |
-| revoked_at | TIMESTAMPTZ | Yes | |
-| version | BIGINT | No | `>= 1` |
-
-Primary key: `(project_id, user_id)`.
-
-A membership change is an audited domain operation.
-
-The actual role catalogue and permission mapping depend on DEC-03.
-
-## C3. Planning and work-management tables
-
-### `objectives`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| title | VARCHAR(300) | No | |
-| description | TEXT | Yes | |
-| status | VARCHAR(20) | No | PROPOSED, ACTIVE, ACHIEVED, CANCELLED |
-| target_metric | JSONB | Yes | Structured measurable target |
-| due_date | DATE | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Unique: `UNIQUE(project_id, id)`.
-
-### `deliverables`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| objective_id | UUID | Yes | Composite FK objectives |
-| title | VARCHAR(300) | No | |
-| description | TEXT | Yes | |
-| status | VARCHAR(20) | No | PROPOSED, IN_PROGRESS, IN_REVIEW, ACCEPTED, REJECTED, CANCELLED |
-| acceptance_policy_id | UUID | Yes | FK acceptance policies |
-| accepted_at | TIMESTAMPTZ | Yes | |
-| accepted_by_user_id | UUID | Yes | FK users |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-### `milestones`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| title | VARCHAR(300) | No | |
-| description | TEXT | Yes | |
-| state | VARCHAR(20) | No | Milestone state enum |
-| start_date | DATE | Yes | |
-| target_date | DATE | Yes | |
-| acceptance_policy_id | UUID | Yes | FK acceptance policies |
-| completion_policy_version | INTEGER | No | `>= 1` |
-| completed_at | TIMESTAMPTZ | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Constraints:
-
-- `CHECK(target_date IS NULL OR start_date IS NULL OR target_date >= start_date)`.
-- `UNIQUE(project_id, id)`.
-
-### `tasks`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| title | VARCHAR(300) | No | |
-| description | TEXT | Yes | |
-| state | VARCHAR(20) | No | Task state enum |
-| priority | VARCHAR(5) | No | P0, P1, P2, P3 |
-| owner_user_id | UUID | Yes | FK users |
-| duration_minutes | INTEGER | Yes | Must be `> 0` when present |
-| estimate_type | VARCHAR(20) | No | UNKNOWN, ESTIMATED, COMMITTED, ACTUAL |
-| earliest_start | TIMESTAMPTZ | Yes | |
-| planned_start | TIMESTAMPTZ | Yes | |
-| planned_finish | TIMESTAMPTZ | Yes | |
-| actual_start | TIMESTAMPTZ | Yes | |
-| actual_finish | TIMESTAMPTZ | Yes | |
-| completion_policy_version | INTEGER | No | `>= 1` |
-| cancelled_at | TIMESTAMPTZ | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Constraints:
-
-- `CHECK(duration_minutes IS NULL OR duration_minutes > 0)`.
-- `CHECK(planned_finish IS NULL OR planned_start IS NULL OR planned_finish >= planned_start)` only where the chosen duration convention permits zero elapsed finish for a milestone-like task. Otherwise the scheduling engine enforces strictly positive duration.
-- `UNIQUE(project_id, id)`.
-
-### `milestone_tasks`
-
-This join table resolves the task/milestone cardinality explicitly.
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| project_id | UUID | No | |
-| milestone_id | UUID | No | Composite FK milestones |
-| task_id | UUID | No | Composite FK tasks |
-| is_required | BOOLEAN | No | |
-| completion_weight | NUMERIC(8,4) | No | `>= 0` |
-| created_at | TIMESTAMPTZ | No | |
-
-Primary key: `(project_id, milestone_id, task_id)`.
-
-A task may belong to multiple milestones. A milestone may contain multiple tasks.
-
-A milestone's completion policy explicitly determines whether all required tasks, a weighted threshold, or an explicitly approved alternative is required. No empty-child-list shortcut may declare completion.
-
-### `task_dependencies`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| predecessor_task_id | UUID | No | Composite FK tasks |
-| successor_task_id | UUID | No | Composite FK tasks |
-| dependency_type | VARCHAR(2) | No | FS, SS, FF, SF |
-| lag_value | NUMERIC(12,2) | No | Signed |
-| lag_unit | VARCHAR(15) | No | MINUTE, HOUR, DAY, WORKING_DAY |
-| calendar_id | UUID | Yes | Composite FK calendars |
-| created_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Constraints:
-
-- `CHECK(predecessor_task_id <> successor_task_id)`.
-- `UNIQUE(project_id, predecessor_task_id, successor_task_id, dependency_type)`.
-- Negative lag is permitted and means lead.
-- Multiple dependency types between the same task pair may be allowed only if the schedule model explicitly supports them; otherwise enforce a single active constraint per pair. The initial POC should enforce one active dependency per pair to reduce ambiguity.
-
-## C4. Acceptance policy and evidence tables
-
-### `acceptance_policies`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| name | VARCHAR(200) | No | |
-| policy_version | INTEGER | No | `>= 1` |
-| completion_mode | VARCHAR(20) | No | ALL_REQUIRED, WEIGHTED_THRESHOLD, EXPLICIT_REVIEW |
-| threshold | NUMERIC(8,4) | Yes | 0–1 |
-| requires_human_review | BOOLEAN | No | |
-| active_from | TIMESTAMPTZ | No | |
-| retired_at | TIMESTAMPTZ | Yes | |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, name, policy_version)`.
-
-Policy versions are immutable once referenced by an evaluation.
-
-### `acceptance_criteria`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| policy_id | UUID | No | Composite FK acceptance_policies |
-| criterion_key | VARCHAR(100) | No | |
-| description | TEXT | No | |
-| is_mandatory | BOOLEAN | No | |
-| evidence_requirement | JSONB | No | Typed requirement |
-| evaluation_rule_version | VARCHAR(40) | No | |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, policy_id, criterion_key)`.
-
-### `evidence_artifacts`
-
-Represents an immutable source artifact or captured content object.
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | FK projects |
-| artifact_type | VARCHAR(30) | No | FILE, URL_SNAPSHOT, API_RESPONSE, TEST_RESULT, LOG, USER_STATEMENT, OTHER |
-| source_system | VARCHAR(100) | Yes | |
-| source_reference | TEXT | Yes | |
-| object_key | TEXT | Yes | Object-storage reference |
-| content_hash_algorithm | VARCHAR(20) | No | SHA256 or approved algorithm |
-| content_hash | VARCHAR(128) | No | |
-| content_length | BIGINT | Yes | `>= 0` |
-| media_type | VARCHAR(150) | Yes | |
-| captured_at | TIMESTAMPTZ | No | |
-| captured_by_actor | JSONB | No | Actor identity snapshot |
-| retention_class | VARCHAR(30) | No | |
-| supersedes_artifact_id | UUID | Yes | FK evidence_artifacts |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, content_hash_algorithm, content_hash, source_reference)` where the database supports the relevant null semantics; otherwise use a separate normalized deduplication key.
-
-Artifacts are append-only. A changed source produces a new artifact, not an update to historical content.
-
-### `evidence_observations`
-
-Represents a specific observation made from an artifact at a particular time and under a particular method.
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| artifact_id | UUID | No | Composite FK evidence_artifacts |
-| observation_type | VARCHAR(40) | No | |
-| observed_at | TIMESTAMPTZ | No | |
-| recorded_at | TIMESTAMPTZ | No | |
-| extraction_method | VARCHAR(100) | No | |
-| extractor_version | VARCHAR(80) | Yes | |
-| observation_payload | JSONB | No | |
-| confidence | NUMERIC(5,4) | Yes | 0–1 |
-| limitations | TEXT | Yes | |
-| created_at | TIMESTAMPTZ | No | |
-
-An artifact may have many observations.
-
-An observation is not automatically a verified claim.
-
-### `claims`
-
-Represents a stable proposition whose truth or support may change over time.
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| subject_type | VARCHAR(30) | No | PROJECT, TASK, MILESTONE, DELIVERABLE, RISK, ISSUE, DECISION |
-| subject_id | UUID | No | Validated through explicit subject-link tables |
-| claim_key | VARCHAR(150) | No | |
-| created_at | TIMESTAMPTZ | No | |
-| created_by_actor | JSONB | No | |
-
-Unique: `(project_id, subject_type, subject_id, claim_key)`.
-
-Because a polymorphic subject reference does not provide a normal foreign key, core claims must be connected using explicit typed link tables:
-
-- `project_claim_links(project_id, claim_id, project_subject_id)`
-- `task_claim_links(project_id, claim_id, task_id)`
-- `milestone_claim_links(project_id, claim_id, milestone_id)`
-- `deliverable_claim_links(project_id, claim_id, deliverable_id)`
-- `risk_claim_links(project_id, claim_id, risk_id)`
-- `issue_claim_links(project_id, claim_id, issue_id)`
-- `decision_claim_links(project_id, claim_id, decision_id)`
-
-Each table has a composite primary key and composite foreign keys to both the claim and the subject. A database constraint or domain transaction must ensure exactly one subject link exists for a claim.
-
-The generic subject fields are descriptive metadata, not the integrity mechanism.
-
-### `claim_revisions`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| claim_id | UUID | No | Composite FK claims |
-| revision_number | INTEGER | No | `>= 1` |
-| statement | TEXT | No | |
-| provenance_class | VARCHAR(20) | No | VERIFIED, USER_REPORTED, ASSUMPTION, UNKNOWN, PROPOSED |
-| evaluation_state | VARCHAR(20) | No | NOT_EVALUATED, SUPPORTED, CONTRADICTED, CONFLICTED, INSUFFICIENT, STALE, SUPERSEDED |
-| valid_from | TIMESTAMPTZ | Yes | |
-| valid_to | TIMESTAMPTZ | Yes | |
-| recorded_at | TIMESTAMPTZ | No | |
-| supersedes_revision_id | UUID | Yes | FK claim_revisions |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, claim_id, revision_number)`.
-
-Provenance classification and evaluation state are separate dimensions. A USER_REPORTED claim can be supported by evidence without silently changing its provenance to VERIFIED. The system records both the source classification and the evaluation result.
-
-### `claim_evidence_links`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| claim_revision_id | UUID | No | Composite FK claim_revisions |
-| observation_id | UUID | No | Composite FK evidence_observations |
-| relationship | VARCHAR(20) | No | SUPPORTS, CONTRADICTS, CONTEXT |
-| rationale | TEXT | Yes | |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, claim_revision_id, observation_id, relationship)`.
-
-### `criterion_evaluations`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| criterion_id | UUID | No | Composite FK acceptance_criteria |
-| subject_type | VARCHAR(20) | No | TASK, MILESTONE, DELIVERABLE |
-| subject_id | UUID | No | Explicit typed subject link required |
-| result | VARCHAR(20) | No | PASS, FAIL, INSUFFICIENT, CONFLICTED, NOT_APPLICABLE |
-| evaluator_type | VARCHAR(20) | No | HUMAN, RULE_ENGINE, AGENT_RECOMMENDATION |
-| evaluator_reference | TEXT | Yes | |
-| evaluated_at | TIMESTAMPTZ | No | |
-| input_snapshot_id | UUID | Yes | |
-| rule_version | VARCHAR(40) | No | |
-| explanation | TEXT | No | |
-| supersedes_evaluation_id | UUID | Yes | FK criterion_evaluations |
-| created_at | TIMESTAMPTZ | No | |
-
-An evaluation must have explicit typed subject links using:
-
-- `task_criterion_evaluations(project_id, evaluation_id, task_id)`;
-- `milestone_criterion_evaluations(project_id, evaluation_id, milestone_id)`;
-- `deliverable_criterion_evaluations(project_id, evaluation_id, deliverable_id)`.
-
-These tables enforce referential integrity.
-
-A criterion evaluation references the evidence and claim revisions it used through `criterion_evaluation_inputs`:
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| project_id | UUID | No | |
-| evaluation_id | UUID | No | Composite FK criterion_evaluations |
-| claim_revision_id | UUID | Yes | Composite FK claim_revisions |
-| observation_id | UUID | Yes | Composite FK evidence_observations |
-| input_role | VARCHAR(20) | No | PRIMARY, SUPPORTING, CONTRADICTING, CONTEXT |
-
-Exactly one of `claim_revision_id` or `observation_id` must be non-null per row.
-
-**Completion invariant:** A task cannot enter DONE unless all mandatory criteria under its pinned policy version have current PASS evaluations, required evidence is valid, blocking contradictions are resolved or formally waived, and required human review is complete.
-
-Linking evidence alone does not satisfy this invariant.
-
-## C5. Risks, issues, and decisions
-
-### `risks`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| title | VARCHAR(300) | No | |
-| description | TEXT | No | |
-| probability | VARCHAR(15) | No | LOW, MEDIUM, HIGH, UNKNOWN |
-| impact | VARCHAR(15) | No | LOW, MEDIUM, HIGH, CRITICAL, UNKNOWN |
-| status | VARCHAR(20) | No | OPEN, MITIGATING, ACCEPTED, MATERIALIZED, CLOSED |
-| trigger_description | TEXT | Yes | |
-| mitigation_plan | TEXT | Yes | |
-| contingency_plan | TEXT | Yes | |
-| owner_user_id | UUID | Yes | FK users |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-### `issues`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| title | VARCHAR(300) | No | |
-| description | TEXT | No | |
-| severity | VARCHAR(15) | No | LOW, MEDIUM, HIGH, CRITICAL |
-| status | VARCHAR(20) | No | OPEN, IN_PROGRESS, BLOCKED, RESOLVED, CLOSED |
-| owner_user_id | UUID | Yes | FK users |
-| resolution | TEXT | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-### `decisions`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| decision_key | VARCHAR(100) | No | |
-| title | VARCHAR(300) | No | |
-| context | TEXT | No | |
-| options | JSONB | No | |
-| status | VARCHAR(20) | No | PROPOSED, PENDING, APPROVED, REJECTED, SUPERSEDED |
-| decision_text | TEXT | Yes | |
-| rationale | TEXT | Yes | |
-| owner_user_id | UUID | Yes | FK users |
-| decided_at | TIMESTAMPTZ | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Unique: `(project_id, decision_key)`.
-
-Owner-reserved decisions cannot be auto-approved by agents.
-
-## C6. Calendar and schedule tables
-
-### `calendars`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| name | VARCHAR(150) | No | |
-| timezone | VARCHAR(100) | No | IANA identifier |
-| calendar_version | INTEGER | No | `>= 1` |
-| working_rules | JSONB | No | |
-| holiday_rules | JSONB | No | |
-| exceptions | JSONB | No | |
-| active | BOOLEAN | No | |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, name, calendar_version)`.
-
-Calendar versions are immutable once referenced by a baseline or forecast.
-
-### `schedule_baselines`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| baseline_number | INTEGER | No | `>= 1` |
-| status | VARCHAR(20) | No | DRAFT, APPROVED, SUPERSEDED |
-| source_schedule_revision | BIGINT | No | |
-| calendar_versions | JSONB | No | |
-| dependency_graph_hash | VARCHAR(128) | No | |
-| algorithm_version | VARCHAR(40) | No | |
-| approved_by_user_id | UUID | Yes | FK users |
-| approved_at | TIMESTAMPTZ | Yes | |
-| approval_id | UUID | Yes | FK approvals |
-| created_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, baseline_number)`.
-
-An approved baseline is immutable.
-
-### `schedule_forecasts`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| forecast_number | INTEGER | No | `>= 1` |
-| input_schedule_revision | BIGINT | No | |
-| baseline_id | UUID | Yes | Composite FK schedule_baselines |
-| calendar_versions | JSONB | No | |
-| dependency_graph_hash | VARCHAR(128) | No | |
-| algorithm_version | VARCHAR(40) | No | |
-| feasibility_state | VARCHAR(20) | No | FEASIBLE, INFEASIBLE, INCOMPLETE |
-| result_snapshot | JSONB | No | |
-| calculated_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, forecast_number)`.
-
-Forecasts are immutable calculation results. Recalculation creates a new forecast.
-
-## C7. Approval and external-operation tables
-
-### `approvals`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| operation_type | VARCHAR(80) | No | |
-| target_reference | JSONB | No | |
-| requester_actor | JSONB | No | |
-| approver_actor | JSONB | Yes | |
-| payload_hash_algorithm | VARCHAR(20) | No | |
-| payload_hash | VARCHAR(128) | No | |
-| policy_version | VARCHAR(40) | No | |
-| state | VARCHAR(20) | No | Approval state enum |
-| requested_at | TIMESTAMPTZ | No | |
-| expires_at | TIMESTAMPTZ | No | |
-| decided_at | TIMESTAMPTZ | Yes | |
-| consumed_at | TIMESTAMPTZ | Yes | |
-| rejection_reason | TEXT | Yes | |
-| revocation_reason | TEXT | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Constraints:
-
-- `expires_at > requested_at`.
-- An APPROVED record must have `approver_actor` and `decided_at`.
-- A CONSUMED record must have `consumed_at`.
-- Payload and target are immutable after approval.
-
-### `external_operations`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| provider | VARCHAR(40) | No | GITHUB or future provider |
-| operation_type | VARCHAR(80) | No | |
-| target_reference | JSONB | No | |
-| request_payload | JSONB | No | |
-| payload_hash | VARCHAR(128) | No | |
-| idempotency_scope | VARCHAR(100) | No | Internal operation scope |
-| idempotency_key | VARCHAR(200) | No | |
-| state | VARCHAR(25) | No | External operation state enum |
-| approval_id | UUID | Yes | Composite FK approvals |
-| requested_by_actor | JSONB | No | |
-| execution_attempts | INTEGER | No | `>= 0` |
-| provider_resource_id | TEXT | Yes | |
-| provider_version | TEXT | Yes | |
-| last_provider_response | JSONB | Yes | Redacted |
-| last_error_code | VARCHAR(100) | Yes | |
-| next_reconciliation_at | TIMESTAMPTZ | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Unique: `(project_id, idempotency_scope, idempotency_key)`.
-
-### `external_resources`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| provider | VARCHAR(40) | No | |
-| resource_type | VARCHAR(80) | No | |
-| provider_resource_id | TEXT | No | |
-| last_known_provider_version | TEXT | Yes | |
-| last_verified_at | TIMESTAMPTZ | Yes | |
-| last_observed_state | JSONB | Yes | |
-| local_entity_reference | JSONB | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-
-Unique: `(project_id, provider, resource_type, provider_resource_id)`.
-
-### `external_operation_attempts`
-
-Stores append-only attempt history:
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `operation_id UUID NOT NULL`;
-- `attempt_number INTEGER NOT NULL`;
-- `started_at TIMESTAMPTZ NOT NULL`;
-- `finished_at TIMESTAMPTZ NULL`;
-- `request_hash VARCHAR(128) NOT NULL`;
-- `result_state VARCHAR(25) NOT NULL`;
-- `provider_response_reference TEXT NULL`;
-- `error_class VARCHAR(80) NULL`;
-- `reconciliation_result JSONB NULL`.
-
-Unique: `(project_id, operation_id, attempt_number)`.
-
-## C8. Agent execution and event tables
-
-### `agent_executions`
-
-| Column | Type | Null | Constraints |
-|---|---|---:|---|
-| id | UUID | No | PK |
-| project_id | UUID | No | |
-| execution_key | VARCHAR(200) | No | |
-| agent_type | VARCHAR(80) | No | |
-| task_type | VARCHAR(80) | No | |
-| state | VARCHAR(20) | No | Agent execution enum |
-| input_schema_version | VARCHAR(40) | No | |
-| output_schema_version | VARCHAR(40) | Yes | |
-| context_snapshot_id | UUID | No | |
-| policy_version | VARCHAR(40) | No | |
-| lease_owner | VARCHAR(150) | Yes | |
-| lease_expires_at | TIMESTAMPTZ | Yes | |
-| heartbeat_at | TIMESTAMPTZ | Yes | |
-| attempt_count | INTEGER | No | `>= 0` |
-| max_attempts | INTEGER | No | `>= 1` |
-| deadline_at | TIMESTAMPTZ | No | |
-| cancellation_requested_at | TIMESTAMPTZ | Yes | |
-| started_at / finished_at | TIMESTAMPTZ | Yes | |
-| result_status | VARCHAR(30) | Yes | |
-| created_at / updated_at | TIMESTAMPTZ | No | |
-| version | BIGINT | No | `>= 1` |
-
-Unique: `(project_id, execution_key)`.
-
-### `agent_messages`
-
-Append-only input/output records:
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `execution_id UUID NOT NULL`;
-- `direction VARCHAR(10) NOT NULL CHECK(direction IN ('INPUT','OUTPUT'))`;
-- `schema_version VARCHAR(40) NOT NULL`;
-- `payload JSONB NOT NULL`;
-- `payload_hash VARCHAR(128) NOT NULL`;
-- `created_at TIMESTAMPTZ NOT NULL`.
-
-### `domain_events`
-
-Append-only event log:
-
-- `event_id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `aggregate_type VARCHAR(60) NOT NULL`;
-- `aggregate_id UUID NOT NULL`;
-- `aggregate_version BIGINT NOT NULL`;
-- `sequence_number BIGINT NOT NULL`;
-- `event_type VARCHAR(100) NOT NULL`;
-- `actor_snapshot JSONB NOT NULL`;
-- `valid_time TIMESTAMPTZ NOT NULL`;
-- `recorded_time TIMESTAMPTZ NOT NULL`;
-- `correlation_id UUID NOT NULL`;
-- `causation_id UUID NULL`;
-- `schema_version VARCHAR(40) NOT NULL`;
-- `payload JSONB NOT NULL`.
-
-Unique:
-
-- `(project_id, aggregate_type, aggregate_id, aggregate_version)`;
-- `(project_id, aggregate_type, aggregate_id, sequence_number)`.
-
-### `outbox_events`
-
-- `id UUID PRIMARY KEY`;
-- `event_id UUID NOT NULL`;
-- `project_id UUID NOT NULL`;
-- `destination VARCHAR(100) NOT NULL`;
-- `payload JSONB NOT NULL`;
-- `created_at TIMESTAMPTZ NOT NULL`;
-- `published_at TIMESTAMPTZ NULL`;
-- `attempt_count INTEGER NOT NULL DEFAULT 0`;
-- `next_attempt_at TIMESTAMPTZ NULL`;
-- `last_error TEXT NULL`.
-
-Unique: `(event_id, destination)`.
-
-### `inbox_events`
-
-- `consumer_name VARCHAR(100) NOT NULL`;
-- `event_id UUID NOT NULL`;
-- `received_at TIMESTAMPTZ NOT NULL`;
-- `processed_at TIMESTAMPTZ NULL`;
-- `processing_result VARCHAR(20) NOT NULL`;
-- `error_reference TEXT NULL`.
-
-Primary key: `(consumer_name, event_id)`.
-
-### `audit_records`
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `actor_snapshot JSONB NOT NULL`;
-- `action VARCHAR(100) NOT NULL`;
-- `target_type VARCHAR(60) NOT NULL`;
-- `target_id UUID NOT NULL`;
-- `event_id UUID NULL`;
-- `recorded_at TIMESTAMPTZ NOT NULL`;
-- `details_redacted JSONB NOT NULL`;
-- `previous_hash VARCHAR(128) NULL`;
-- `record_hash VARCHAR(128) NOT NULL`;
-- `external_anchor_reference TEXT NULL`.
-
-Audit records are append-only. A hash chain stored only in the same mutable database is not sufficient to prove tamper resistance. Stronger tamper evidence requires a separately controlled storage or anchoring mechanism.
-
-## C9. Reports and snapshots
-
-### `context_snapshots`
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `snapshot_type VARCHAR(40) NOT NULL`;
-- `aggregate_versions JSONB NOT NULL`;
-- `event_watermark JSONB NOT NULL`;
-- `content_hash VARCHAR(128) NOT NULL`;
-- `object_key TEXT NULL`;
-- `created_at TIMESTAMPTZ NOT NULL`.
-
-Snapshots are immutable inputs to agents, reports, and historical evaluations.
-
-### `reports`
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `report_type VARCHAR(50) NOT NULL`;
-- `reporting_period_start TIMESTAMPTZ NULL`;
-- `reporting_period_end TIMESTAMPTZ NULL`;
-- `snapshot_id UUID NOT NULL`;
-- `template_version VARCHAR(40) NOT NULL`;
-- `generation_state VARCHAR(20) NOT NULL`;
-- `created_at TIMESTAMPTZ NOT NULL`.
-
-### `report_items`
-
-- `id UUID PRIMARY KEY`;
-- `project_id UUID NOT NULL`;
-- `report_id UUID NOT NULL`;
-- `item_type VARCHAR(40) NOT NULL`;
-- `statement TEXT NOT NULL`;
-- `claim_revision_id UUID NULL`;
-- `event_id UUID NULL`;
-- `evidence_observation_id UUID NULL`;
-- `classification VARCHAR(20) NOT NULL`;
-- `limitations TEXT NULL`.
-
-A report item must reference its supporting claim, event, or evidence observation, unless explicitly classified as a recommendation or unknown.
-
-## C10. Referential integrity, deletion, and indexing
-
-### Foreign-key policy
-
-- Core project relationships use composite project-scoped foreign keys.
-- User identity references may be global, but project authorization is checked separately.
-- Claim and criterion subjects use explicit typed link tables.
-- No unrestricted polymorphic reference is accepted as the sole integrity mechanism.
-- A reference to a different project is rejected.
-- Deletion of a parent with historical evidence or events is restricted.
-
-### Delete and retention behavior
-
-| Record | Normal deletion behavior |
-|---|---|
-| Project | Archive or controlled cancellation; no cascading deletion of evidence/events |
-| Task/milestone | Cancel or archive; preserve history |
-| Evidence artifact | Immutable; retention policy governs eventual controlled purge |
-| Evidence observation | Append-only; corrections create new observations |
-| Claim revision | Immutable; supersede rather than overwrite |
-| Evaluation | Immutable; new evaluation supersedes old |
-| Approval | Preserve permanently or under approved retention policy |
-| External operation | Preserve operation and attempt history |
-| Agent execution | Preserve lifecycle and result metadata |
-| Domain event | Append-only; no ordinary application delete |
-| Outbox/inbox | Retain until safely processed, then archive according to operational policy |
-| Report | Immutable snapshot; regenerate as a new report |
-
-Legal deletion and privacy requests require a separately approved retention and erasure policy. Where personal data must be removed, the system must preserve legally permissible audit facts without retaining prohibited personal data. This policy depends on DEC-03.
-
-### Essential indexes
+# B. Corrected Database Constraints
+
+## B1. Database reference assumptions
+
+The following constraints use PostgreSQL-style SQL as a concrete reference notation.
+
+This is not a decision to adopt PostgreSQL. DEC-02 remains unresolved.
+
+If another database is selected, it must provide equivalent guarantees for:
+
+- Composite foreign keys.
+- Unique and check constraints.
+- Transactional state mutation and event insertion.
+- Atomic compare-and-swap updates.
+- Durable transaction commits.
+- Appropriate locking or serializable/optimistic concurrency.
+- Append-only or equivalently protected event records.
+
+If the selected database cannot provide a required guarantee, the architecture must be revised before implementation.
+
+## B2. Mandatory project-scoped identity rule
+
+Every project-scoped entity has:
+
+```sql
+project_id UUID NOT NULL,
+id         UUID NOT NULL,
+
+PRIMARY KEY (id),
+UNIQUE (project_id, id),
+
+FOREIGN KEY (project_id)
+    REFERENCES projects(id)
+    ON DELETE RESTRICT
+```
+
+The additional `UNIQUE(project_id,id)` is mandatory even though `id` is already globally unique.
+
+It permits composite foreign keys that make cross-project references impossible at the database level.
+
+A globally unique UUID is not a substitute for project-scoped referential integrity.
+
+## B3. Project-scoped table audit
+
+The following inventory covers the core project-scoped tables in the architecture.
+
+For every table listed, unless explicitly identified as global:
+
+1. `project_id` is `NOT NULL`.
+2. `id` is the primary key.
+3. `UNIQUE(project_id,id)` exists.
+4. Every reference to another project-scoped row uses a composite foreign key.
+5. The referenced row must belong to the same `project_id`.
+
+| Table | Required composite identity | Project-scoped references |
+|---|---|---|
+| objectives | `(project_id,id)` | Project |
+| deliverables | `(project_id,id)` | Objective |
+| milestones | `(project_id,id)` | Project |
+| tasks | `(project_id,id)` | Milestone, optional parent task |
+| milestone_tasks | `(project_id,id)` or composite natural key | Milestone and task |
+| task_dependencies | `(project_id,id)` | Predecessor task and successor task |
+| acceptance_criteria | `(project_id,id)` | Task, milestone, deliverable, or other explicitly modelled target |
+| evidence_artifacts | `(project_id,id)` | Project |
+| evidence_observations | `(project_id,id)` | Evidence artifact |
+| claims | `(project_id,id)` | Project |
+| claim_revisions | `(project_id,id)` | Claim |
+| claim_evidence_links | `(project_id,id)` | Claim revision and evidence observation |
+| criterion_evaluations | `(project_id,id)` | Acceptance criterion and claim revision/evidence references |
+| risks | `(project_id,id)` | Project |
+| issues | `(project_id,id)` | Project; optional linked risk |
+| decisions | `(project_id,id)` | Project |
+| approvals | `(project_id,id)` | External operation or other explicitly typed target |
+| external_operations | `(project_id,id)` | Project; approval |
+| external_resources | `(project_id,id)` | Project; external operation where applicable |
+| agent_executions | `(project_id,id)` | Project |
+| agent_messages | `(project_id,id)` | Agent execution |
+| domain_events | `(project_id,id)` | Project; aggregate reference through explicit aggregate model |
+| outbox_events | `(project_id,id)` | Domain event |
+| inbox_events | `(project_id,id)` | Project; consumer identity |
+| reports | `(project_id,id)` | Project |
+| report_items | `(project_id,id)` | Report and explicitly typed source entity |
+| schedule_calendars | `(project_id,id)` | Project |
+| schedule_calendar_versions | `(project_id,id)` | Schedule calendar |
+| schedule_baselines | `(project_id,id)` | Project |
+| schedule_revisions | `(project_id,id)` | Project and optional baseline |
+| health_assessments | `(project_id,id)` | Project and optional baseline |
+| health_assessment_evidence | `(project_id,id)` or composite key | Health assessment and evidence observation |
+| health_overrides | `(project_id,id)` | Project and health assessment |
+
+**Important:** The inventory does not make all references safe automatically. Each relationship must have the corresponding composite foreign key defined below.
+
+## B4. Exact composite foreign-key pattern
+
+For example, a task referencing a milestone:
+
+```sql
+ALTER TABLE milestones
+    ADD CONSTRAINT uq_milestones_project_id
+    UNIQUE (project_id, id);
+
+ALTER TABLE tasks
+    ADD CONSTRAINT fk_tasks_milestone_same_project
+    FOREIGN KEY (project_id, milestone_id)
+    REFERENCES milestones(project_id, id)
+    ON DELETE RESTRICT;
+```
+
+For a task dependency:
+
+```sql
+ALTER TABLE tasks
+    ADD CONSTRAINT uq_tasks_project_id
+    UNIQUE (project_id, id);
+
+ALTER TABLE task_dependencies
+    ADD CONSTRAINT fk_dependency_predecessor_same_project
+    FOREIGN KEY (project_id, predecessor_task_id)
+    REFERENCES tasks(project_id, id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE task_dependencies
+    ADD CONSTRAINT fk_dependency_successor_same_project
+    FOREIGN KEY (project_id, successor_task_id)
+    REFERENCES tasks(project_id, id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE task_dependencies
+    ADD CONSTRAINT ck_dependency_distinct_tasks
+    CHECK (predecessor_task_id <> successor_task_id);
+```
+
+For a claim revision:
+
+```sql
+ALTER TABLE claims
+    ADD CONSTRAINT uq_claims_project_id
+    UNIQUE (project_id, id);
+
+ALTER TABLE claim_revisions
+    ADD CONSTRAINT fk_claim_revision_same_project
+    FOREIGN KEY (project_id, claim_id)
+    REFERENCES claims(project_id, id)
+    ON DELETE RESTRICT;
+```
+
+For evidence links:
+
+```sql
+ALTER TABLE claim_revisions
+    ADD CONSTRAINT uq_claim_revisions_project_id
+    UNIQUE (project_id, id);
+
+ALTER TABLE evidence_observations
+    ADD CONSTRAINT uq_evidence_observations_project_id
+    UNIQUE (project_id, id);
+
+ALTER TABLE claim_evidence_links
+    ADD CONSTRAINT fk_claim_link_revision_same_project
+    FOREIGN KEY (project_id, claim_revision_id)
+    REFERENCES claim_revisions(project_id, id)
+    ON DELETE RESTRICT;
+
+ALTER TABLE claim_evidence_links
+    ADD CONSTRAINT fk_claim_link_observation_same_project
+    FOREIGN KEY (project_id, evidence_observation_id)
+    REFERENCES evidence_observations(project_id, id)
+    ON DELETE RESTRICT;
+```
+
+Equivalent composite constraints are mandatory for all other project-scoped relationships.
+
+## B5. Correct project-to-baseline relationship
+
+A project must not point to a baseline belonging to another project.
+
+The relationship is:
+
+- One project has zero or more schedule baselines.
+- A project has zero or one current baseline.
+- Each baseline belongs to exactly one project.
+- A current baseline must be a baseline of the same project.
+
+Reference DDL:
+
+```sql
+CREATE TABLE schedule_baselines (
+    id UUID PRIMARY KEY,
+    project_id UUID NOT NULL,
+    baseline_number BIGINT NOT NULL,
+    status TEXT NOT NULL,
+    approved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+
+    UNIQUE (project_id, id),
+    UNIQUE (project_id, baseline_number),
+
+    FOREIGN KEY (project_id)
+        REFERENCES projects(id)
+        ON DELETE RESTRICT,
+
+    CHECK (
+        status IN (
+            'DRAFT',
+            'APPROVED',
+            'SUPERSEDED',
+            'CANCELLED'
+        )
+    )
+);
+```
+
+The project contains:
+
+```sql
+ALTER TABLE projects
+    ADD COLUMN current_baseline_id UUID NULL;
+
+ALTER TABLE projects
+    ADD CONSTRAINT fk_project_current_baseline_same_project
+    FOREIGN KEY (id, current_baseline_id)
+    REFERENCES schedule_baselines(project_id, id)
+    DEFERRABLE INITIALLY DEFERRED;
+```
+
+The project/baseline relationship is cyclic at the schema level because the project points to a baseline that points back to its project.
+
+The deferred constraint permits the transaction to create a project, create its baseline, and assign that baseline before commit.
+
+A baseline may be set as current only if its status is `APPROVED`. This is a domain invariant enforced by the baseline-activation service and a database trigger or equivalent database-enforced mechanism if the chosen database supports it safely.
+
+The project must never reference a baseline belonging to another project.
+
+## B6. Remaining relationships that require application-level validation
+
+Some relationships cannot be made safe using ordinary foreign keys alone.
+
+These must be identified rather than disguised as database guarantees.
+
+| Relationship | Database protection | Additional validation |
+|---|---|---|
+| Agent proposal to a target entity of one of several types | Prefer separate typed proposal tables or explicit nullable FKs | Validate operation-specific target and project scope |
+| Report item to a source of several possible types | Use typed source link tables or separate FKs | Validate supported source type and snapshot version |
+| Domain event to a polymorphic aggregate | Use an aggregate registry table or typed aggregate tables | Validate aggregate type and expected version |
+| External resource to a remote GitHub object | Local project FK only | Verify repository allowlist and remote identity |
+| User actor to project membership | Membership FK where applicable | Recheck membership and permission at execution |
+| Evidence observation to a remote source | Local evidence FK only | Verify source provenance and retrieval status |
+| Calendar compatibility across tasks | Calendar FKs | Solver validates time zone, working-time, and lag semantics |
+| Semantic validity of a claim-evidence relationship | Composite FKs | Evidence evaluator checks whether the evidence supports the claim |
+| Approval policy compliance | FK to approval and operation | Execution-time authorization and policy-version validation |
+
+**Polymorphic-reference rule:** Core project data must not depend on unconstrained `(entity_type, entity_id)` columns for referential integrity.
+
+Where a true polymorphic relationship is required, use a shared `project_entities` registry with a unique `(project_id, entity_type, entity_id)` key and foreign keys from the registry to the concrete entity tables. The registry must be maintained in the same transaction as the concrete entity.
+
+## B7. Delete and retention behavior
+
+Default behavior:
+
+- Projects: soft-delete or enter a controlled archival state; no direct cascade deletion.
+- Tasks, milestones, decisions, risks, issues: soft deletion or cancellation with audit history.
+- Evidence artifacts and observations: immutable; deletion only through a governed retention/purge process.
+- Claims and claim revisions: append-only revisions; no in-place historical rewrite.
+- Domain events: append-only.
+- Outbox and inbox records: retained according to operational replay and audit requirements.
+- Approvals: never cascade-delete.
+- External operations: never cascade-delete.
+- Reports: immutable snapshots or explicitly versioned revisions.
+- Baselines: immutable after approval; supersede rather than edit.
+- Health assessments and overrides: append-only.
+
+A purge operation must record:
+
+- Authorized actor.
+- Legal or policy basis.
+- Scope.
+- Retention-policy version.
+- Purge timestamp.
+- Affected identifiers.
+- Whether audit evidence was retained or irreversibly anonymized.
+
+Database foreign keys use `RESTRICT` for protected records. Cascading deletion is not permitted for audit, evidence, approval, external-operation, or event history.
+
+## B8. Essential indexes
 
 At minimum:
 
-- All project-owned tables: index on `project_id`.
-- Tasks: `(project_id, state, priority)`, `(project_id, owner_user_id, state)`, `(project_id, planned_start)`.
-- Milestones: `(project_id, state, target_date)`.
-- Dependencies: `(project_id, predecessor_task_id)`, `(project_id, successor_task_id)`.
-- Evidence artifacts: `(project_id, captured_at)`, `(project_id, content_hash)`.
-- Observations: `(project_id, artifact_id, observed_at)`.
-- Claims: `(project_id, claim_key)`.
-- Claim revisions: `(project_id, claim_id, revision_number)`.
-- Evaluations: `(project_id, criterion_id, evaluated_at)`.
-- Risks/issues: `(project_id, status, severity)`.
-- Decisions: `(project_id, status, decision_key)`.
-- Approvals: `(project_id, state, expires_at)`.
-- External operations: `(project_id, state, next_reconciliation_at)`.
-- Agent executions: `(project_id, state, deadline_at)`, `(state, lease_expires_at)`.
-- Events: `(project_id, aggregate_type, aggregate_id, sequence_number)`, `(project_id, recorded_time)`.
-- Outbox: `(published_at, next_attempt_at)`.
-- Inbox: primary key `(consumer_name, event_id)`.
-- Reports: `(project_id, created_at)`.
+```sql
+CREATE INDEX ix_tasks_project_status
+    ON tasks(project_id, status);
 
-Indexes must be validated against actual query plans and workload before production sizing.
+CREATE INDEX ix_tasks_project_assignee
+    ON tasks(project_id, assignee_user_id);
 
-## C11. Entity cardinalities
+CREATE INDEX ix_tasks_project_due
+    ON tasks(project_id, due_at);
 
-| Relationship | Cardinality |
-|---|---|
-| Project → objectives | 1:N |
-| Project → tasks | 1:N |
-| Project → milestones | 1:N |
-| Project → risks/issues/decisions | 1:N |
-| Project → memberships | 1:N |
-| Objective → deliverables | 1:N or optional N:1 from deliverable |
-| Milestone ↔ task | N:M through milestone_tasks |
-| Task → dependencies | 1:N as predecessor and successor |
-| Acceptance policy → criteria | 1:N |
-| Evidence artifact → observations | 1:N |
-| Claim → revisions | 1:N |
-| Claim revision ↔ observations | N:M through claim_evidence_links |
-| Criterion → evaluations | 1:N |
-| Task/milestone/deliverable → evaluations | 1:N |
-| Project → schedule baselines | 1:N |
-| Project → schedule forecasts | 1:N |
-| Approval → external operation | 1:N or 1:1 depending on operation policy; a single approval must never authorize an unrelated payload |
-| External operation → attempts | 1:N |
-| Aggregate → domain events | 1:N |
-| Domain event → outbox deliveries | 1:N |
-| Consumer → inbox event | N:M logically, unique per consumer/event |
-| Project → reports | 1:N |
+CREATE INDEX ix_dependencies_project_predecessor
+    ON task_dependencies(project_id, predecessor_task_id);
 
----
+CREATE INDEX ix_dependencies_project_successor
+    ON task_dependencies(project_id, successor_task_id);
 
-# D. Complete state machines
+CREATE INDEX ix_events_aggregate_order
+    ON domain_events(
+        project_id,
+        aggregate_type,
+        aggregate_id,
+        aggregate_version,
+        event_index
+    );
 
-## D1. State-transition enforcement contract
+CREATE INDEX ix_events_recorded_position
+    ON domain_events(recorded_position);
 
-Every transition is executed as a command.
+CREATE INDEX ix_outbox_pending
+    ON outbox_events(status, next_attempt_at);
 
-A valid transition must satisfy all of the following:
+CREATE INDEX ix_inbox_consumer_event
+    ON inbox_events(consumer_name, event_id);
 
-1. The source state matches the current persisted state.
-2. The actor is authenticated and authorized.
-3. The actor has the required project scope and role.
-4. The entity version matches the command's expected version.
-5. All transition-specific preconditions pass.
-6. Required evidence is present and valid.
-7. Required approval is current and bound to the exact operation.
-8. The state update, aggregate version increment, domain event, audit record, and outbox insert commit atomically.
-9. If any condition fails, none of those writes is committed.
+CREATE INDEX ix_health_project_time
+    ON health_assessments(project_id, recorded_at);
 
-A rejected transition returns a stable error code and records a rejection event only if the rejection itself is a governed domain event. It does not partially apply the requested mutation.
+CREATE INDEX ix_health_override_project_time
+    ON health_overrides(project_id, recorded_at);
 
-## D2. Project lifecycle
+CREATE INDEX ix_external_ops_project_status
+    ON external_operations(project_id, status);
 
-States:
+CREATE INDEX ix_agent_execution_lease
+    ON agent_executions(status, lease_expires_at);
 
-- PRE_IMPLEMENTATION
-- ACTIVE
-- PAUSED
-- COMPLETED
-- CANCELLED
+CREATE INDEX ix_approvals_project_status_expiry
+    ON approvals(project_id, status, expires_at);
+```
 
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| PRE_IMPLEMENTATION | ACTIVE | Project owner or authorized project administrator | Charter and minimum project configuration accepted | Approved project setup record | Owner approval | ProjectActivated | Remain PRE_IMPLEMENTATION |
-| PRE_IMPLEMENTATION | CANCELLED | Project owner | Cancellation reason recorded | Decision or cancellation record | Owner approval | ProjectCancelled | Remain PRE_IMPLEMENTATION |
-| ACTIVE | PAUSED | Owner or authorized administrator | Pause reason and impact recorded | Pause rationale | Approval per policy | ProjectPaused | Remain ACTIVE |
-| ACTIVE | COMPLETED | Owner or authorized administrator | Required deliverables accepted; completion policy passes | Completion evidence and report | Owner sign-off | ProjectCompleted | Remain ACTIVE |
-| ACTIVE | CANCELLED | Owner | Cancellation reason and outstanding obligations recorded | Cancellation decision | Owner approval | ProjectCancelled | Remain ACTIVE |
-| PAUSED | ACTIVE | Owner or authorized administrator | Pause blockers reviewed; work may resume | Resume assessment | Approval per policy | ProjectResumed | Remain PAUSED |
-| PAUSED | CANCELLED | Owner | Cancellation reason recorded | Decision record | Owner approval | ProjectCancelled | Remain PAUSED |
-| COMPLETED | ACTIVE | Owner | Reopening scope and impact defined | Reopening evidence and new scope | Explicit owner approval | ProjectReopened | Remain COMPLETED |
-| CANCELLED | PRE_IMPLEMENTATION | Owner | Reinstatement is justified and prior history retained | Reinstatement decision | Explicit owner approval | ProjectReinstated | Remain CANCELLED |
+Additional indexes must be derived from observed query plans rather than added indiscriminately.
 
-No direct transition from CANCELLED to ACTIVE is permitted.
+**Acceptance tests**
 
-Lifecycle is not delivery health.
-
-## D3. Project delivery health
-
-States:
-
-- ON_TRACK
-- AT_RISK
-- OFF_TRACK
-- UNKNOWN
-
-Health is derived from a versioned ruleset, approved baseline, current forecast, blockers, risk exposure, and evidence freshness.
-
-A health record contains:
-
-- ruleset version;
-- baseline version;
-- input snapshot;
-- calculation timestamp;
-- explanation;
-- triggering events;
-- actor or engine identity;
-- whether it is calculated or explicitly overridden.
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| Any | UNKNOWN | Health engine or authorized administrator | Inputs missing, stale, contradictory, or calculation invalid | Input-quality record | Not required for automatic calculation; override policy applies | ProjectHealthBecameUnknown | Preserve prior health and record calculation failure |
-| UNKNOWN | ON_TRACK | Health engine | Valid baseline and sufficient current inputs; no warning rule triggered | Forecast and health input snapshot | No human approval for calculation; owner policy may require review | ProjectHealthCalculated | Remain UNKNOWN |
-| UNKNOWN | AT_RISK | Health engine | Valid evidence triggers warning threshold | Risk/forecast evidence | No approval for calculation | ProjectHealthCalculated | Remain UNKNOWN |
-| UNKNOWN | OFF_TRACK | Health engine | Valid evidence triggers off-track threshold | Baseline variance or blocker evidence | No approval for calculation | ProjectHealthCalculated | Remain UNKNOWN |
-| ON_TRACK | AT_RISK/OFF_TRACK | Health engine | New evidence changes evaluation | New input snapshot | No approval for calculation | ProjectHealthCalculated | Preserve prior value |
-| AT_RISK | ON_TRACK | Health engine | Recovery criteria pass; valid baseline remains | Updated forecast and mitigation evidence | No approval for calculation | ProjectHealthCalculated | Remain AT_RISK |
-| AT_RISK | OFF_TRACK | Health engine | Off-track criteria pass | Valid adverse evidence | No approval for calculation | ProjectHealthCalculated | Remain AT_RISK |
-| OFF_TRACK | AT_RISK | Health engine | Recovery criteria pass but risk remains | Updated forecast and evidence | No approval for calculation | ProjectHealthCalculated | Remain OFF_TRACK |
-| OFF_TRACK | ON_TRACK | Health engine | All recovery criteria pass and baseline comparison is valid | Verified recovery evidence | No approval for calculation | ProjectHealthCalculated | Remain OFF_TRACK |
-| Any | Any override | Authorized owner | Override reason and expiry supplied | Explicit override record | Owner approval | ProjectHealthOverridden | Keep calculated value |
-
-An absence of warnings is not sufficient to infer ON_TRACK.
-
-Without a valid approved baseline, schedule-derived health remains UNKNOWN unless an independently approved non-schedule health model is explicitly defined.
-
-## D4. Task state machine
-
-States:
-
-- BACKLOG
-- READY
-- IN_PROGRESS
-- BLOCKED
-- IN_REVIEW
-- DONE
-- CANCELLED
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| BACKLOG | READY | Owner, project administrator, authorized planner | Scope and dependencies sufficiently defined; no unresolved hard blocker | Task definition and dependency assessment | No, unless project policy requires | TaskReadied | Remain BACKLOG |
-| READY | IN_PROGRESS | Assigned owner or authorized manager | Required resources available; prerequisites satisfied | Start record | No | TaskStarted | Remain READY |
-| IN_PROGRESS | BLOCKED | Owner or manager | Blocker identified | Blocker evidence or explanation | No | TaskBlocked | Remain IN_PROGRESS |
-| BLOCKED | READY | Owner or manager | Blocker resolved; dependencies revalidated | Resolution evidence | No | TaskUnblocked | Remain BLOCKED |
-| BLOCKED | IN_PROGRESS | Owner or manager | Work can resume; blocker no longer prevents execution | Resolution or approved workaround | No | TaskResumed | Remain BLOCKED |
-| IN_PROGRESS | IN_REVIEW | Assigned owner | Work claimed complete; mandatory criteria submitted for evaluation | Evidence references and completion proposal | Review authorization if required | TaskSubmittedForReview | Remain IN_PROGRESS |
-| IN_REVIEW | IN_PROGRESS | Reviewer or owner | One or more criteria fail or evidence is insufficient | Review result | No | TaskReviewRejected | Remain IN_REVIEW only if review is still open; otherwise IN_PROGRESS |
-| IN_REVIEW | DONE | Authorized reviewer or completion service | Every mandatory criterion passes; evidence valid; no unresolved blocking contradiction; review complete | Criterion evaluations and evidence snapshot | Human approval if policy requires | TaskCompleted | Remain IN_REVIEW |
-| BACKLOG/READY/IN_PROGRESS/BLOCKED/IN_REVIEW | CANCELLED | Owner or authorized manager | Cancellation rationale and impact recorded | Decision record | Owner approval for protected scope changes | TaskCancelled | Preserve current state |
-| CANCELLED | BACKLOG | Owner | Reopening rationale and current scope defined | Reopening record | Owner approval | TaskReopened | Remain CANCELLED |
-| DONE | IN_PROGRESS | Owner or authorized reviewer | Evidence invalidated, scope reopened, or acceptance found defective | New contradictory evidence and reassessment | Explicit owner approval | TaskReopenedAfterCompletion | Remain DONE |
-
-No direct transition to DONE from BACKLOG or READY is allowed.
-
-## D5. Milestone state machine
-
-States:
-
-- NOT_STARTED
-- IN_PROGRESS
-- BLOCKED
-- IN_REVIEW
-- DONE
-- CANCELLED
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| NOT_STARTED | IN_PROGRESS | Owner or authorized manager | Start criteria satisfied | Start record | No | MilestoneStarted | Remain NOT_STARTED |
-| IN_PROGRESS | BLOCKED | Owner or manager | Blocking issue identified | Blocker record | No | MilestoneBlocked | Remain IN_PROGRESS |
-| BLOCKED | IN_PROGRESS | Owner or manager | Blocker resolved or approved workaround accepted | Resolution evidence | No | MilestoneUnblocked | Remain BLOCKED |
-| IN_PROGRESS | IN_REVIEW | Owner or completion service | Required tasks and deliverables submitted | Completion snapshot | Review policy | MilestoneSubmittedForReview | Remain IN_PROGRESS |
-| IN_REVIEW | IN_PROGRESS | Reviewer | Required task, deliverable, or criterion fails | Review result | No | MilestoneReviewRejected | Remain IN_PROGRESS |
-| IN_REVIEW | DONE | Authorized reviewer/owner | Milestone completion policy passes; required children done; required deliverables accepted; no blocking issue | Evaluation snapshot | Required sign-off | MilestoneCompleted | Remain IN_REVIEW |
-| NOT_STARTED/IN_PROGRESS/BLOCKED/IN_REVIEW | CANCELLED | Owner | Cancellation impact documented | Decision record | Owner approval | MilestoneCancelled | Preserve current state |
-| CANCELLED | NOT_STARTED | Owner | Reinstatement approved | Reinstatement record | Owner approval | MilestoneReinstated | Remain CANCELLED |
-| DONE | IN_PROGRESS | Owner | Controlled reopening and impact assessment | New evidence or changed scope | Explicit owner approval | MilestoneReopened | Remain DONE |
-
-A milestone with no child tasks is not automatically complete.
-
-## D6. Approval state machine
-
-States:
-
-- PENDING
-- APPROVED
-- REJECTED
-- EXPIRED
-- CANCELLED
-- REVOKED
-- CONSUMED
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| PENDING | APPROVED | Authorized approver distinct from requester where required | Payload, target, policy, actor, and expiry are valid | Approval snapshot | The approval itself | ApprovalGranted | Remain PENDING |
-| PENDING | REJECTED | Authorized approver | Rejection reason supplied | Decision record | No further approval | ApprovalRejected | Remain PENDING |
-| PENDING | EXPIRED | Expiry worker | Current time exceeds expiry | Clock and approval record | No | ApprovalExpired | Remain PENDING if expiry not reached |
-| PENDING | CANCELLED | Requester or authorized owner | Operation no longer needed | Cancellation reason | Policy-dependent | ApprovalCancelled | Remain PENDING |
-| APPROVED | CONSUMED | Execution service | Exact payload hash, target, policy, identity, expiry, and authorization revalidated | Execution record | Previously approved approval | ApprovalConsumed | Remain APPROVED only if execution did not begin and approval remains valid |
-| APPROVED | REVOKED | Authorized owner/security actor | Revocation reason recorded | Revocation record | Explicit authority | ApprovalRevoked | Remain APPROVED if actor lacks authority |
-| APPROVED | EXPIRED | Expiry worker | Expiry reached before consumption | Clock and approval record | No | ApprovalExpired | Remain APPROVED if not expired |
-
-A consumed approval cannot be reused.
-
-A payload change requires a new approval.
-
-## D7. External-operation state machine
-
-States:
-
-- REQUESTED
-- AWAITING_APPROVAL
-- AUTHORIZED
-- EXECUTING
-- SUCCEEDED
-- FAILED
-- PARTIALLY_SUCCEEDED
-- UNVERIFIED
-- RECONCILING
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| REQUESTED | AWAITING_APPROVAL | Domain service | Operation requires approval | Operation payload and hash | Approval requested | ExternalOperationAwaitingApproval | Remain REQUESTED |
-| REQUESTED | AUTHORIZED | Authorization service | Operation is explicitly exempt from approval by policy | Policy evaluation | Not required by that policy | ExternalOperationAuthorized | Remain REQUESTED |
-| AWAITING_APPROVAL | AUTHORIZED | Approval service | Valid approval exists and exact payload matches | Approval record | Required | ExternalOperationAuthorized | Remain AWAITING_APPROVAL |
-| AWAITING_APPROVAL | FAILED | System/owner | Request rejected, cancelled, or irrecoverably invalid | Failure reason | Not applicable | ExternalOperationRejected | Preserve prior state if not authorized |
-| AUTHORIZED | EXECUTING | Executor | Approval still valid; actor/policy/payload rechecked; lease acquired | Authorization snapshot | Required where applicable | ExternalOperationExecutionStarted | Remain AUTHORIZED |
-| EXECUTING | SUCCEEDED | Executor/reconciler | Provider result and read-back match intended state | Provider response plus read-back | Already consumed as applicable | ExternalOperationSucceeded | Use UNVERIFIED if result ambiguous |
-| EXECUTING | FAILED | Executor | Provider definitively rejected operation without side effect, or permanent failure proven | Error evidence | No new approval unless payload changes | ExternalOperationFailed | Remain EXECUTING until outcome reconciled if ambiguous |
-| EXECUTING | PARTIALLY_SUCCEEDED | Executor/reconciler | Some intended effects occurred but full operation did not | Partial-state evidence | Additional approval if compensating action is protected | ExternalOperationPartiallySucceeded | Remain UNVERIFIED if partial effect is not established |
-| EXECUTING | UNVERIFIED | Executor | Timeout, connection loss, or ambiguous provider response | Attempt record | No | ExternalOperationUnverified | Remain EXECUTING only if execution is demonstrably ongoing |
-| UNVERIFIED | RECONCILING | Reconciliation worker | Reconciliation lease acquired | Provider query and operation identity | No new approval for read-only reconciliation | ExternalOperationReconciliationStarted | Remain UNVERIFIED |
-| RECONCILING | SUCCEEDED | Reconciler | Provider resource matches desired state | Read-back evidence | Original approval must still have authorized the operation | ExternalOperationReconciledSucceeded | Remain RECONCILING |
-| RECONCILING | FAILED | Reconciler | Provider proves no side effect occurred and operation cannot succeed | Provider state evidence | New approval required for a changed retry | ExternalOperationReconciledFailed | Remain RECONCILING |
-| RECONCILING | PARTIALLY_SUCCEEDED | Reconciler | Partial effect proven | Provider state evidence | Approval for any corrective action | ExternalOperationReconciledPartial | Remain RECONCILING |
-| RECONCILING | UNVERIFIED | Reconciler | Provider state remains ambiguous or unavailable | Reconciliation attempt | No | ExternalOperationStillUnverified | Remain UNVERIFIED |
-
-A timeout is not automatically a failure.
-
-## D8. Agent execution state machine
-
-States:
-
-- QUEUED
-- CLAIMED
-- RUNNING
-- SUCCEEDED
-- FAILED
-- TIMED_OUT
-- CANCEL_REQUESTED
-- CANCELLED
-- RETRY_WAIT
-- DEAD_LETTER
-
-| Current | Target | Authorized actor | Preconditions | Evidence | Approval | Atomic event | Rejection |
-|---|---|---|---|---|---|---|---|
-| QUEUED | CLAIMED | Execution worker | Job eligible; lease acquired atomically | Execution record | No | AgentExecutionClaimed | Remain QUEUED |
-| CLAIMED | RUNNING | Worker | Input schema validated; deadline valid | Input hash and worker identity | No | AgentExecutionStarted | Return to QUEUED or RETRY_WAIT |
-| RUNNING | SUCCEEDED | Worker | Valid output schema and output stored | Output record | No domain approval implied | AgentExecutionSucceeded | Do not accept malformed output |
-| RUNNING | FAILED | Worker | Permanent error or exhausted retry policy | Error record | No | AgentExecutionFailed | Preserve RUNNING until failure is established |
-| RUNNING | TIMED_OUT | Watchdog | Deadline exceeded and worker lease expired or execution conclusively ended | Timeout record | No | AgentExecutionTimedOut | Do not duplicate execution while lease is valid |
-| RUNNING | CANCEL_REQUESTED | Authorized requester | Cancellation policy permits request | Cancellation request | No | AgentCancellationRequested | Remain RUNNING if request unauthorized |
-| CANCEL_REQUESTED | CANCELLED | Worker/watchdog | Worker stopped or lease safely expired; no further output may be applied | Cancellation confirmation | No | AgentExecutionCancelled | Remain CANCEL_REQUESTED if stop is unconfirmed |
-| FAILED/TIMED_OUT | RETRY_WAIT | Retry controller | Error is transient; attempts remain; input snapshot remains valid | Retry decision | No | AgentExecutionRetryScheduled | DEAD_LETTER for permanent failure |
-| RETRY_WAIT | QUEUED | Retry controller | Backoff elapsed | Retry record | No | AgentExecutionRequeued | Remain RETRY_WAIT |
-| FAILED/TIMED_OUT | DEAD_LETTER | Retry controller | Permanent failure or attempt limit exhausted | Failure history | No | AgentExecutionDeadLettered | Remain in current state if retry policy permits |
-
-A stale agent result may be stored for diagnosis but must not be applied to a newer aggregate version without revalidation.
+- AT-DB-01: Attempt every core cross-project relationship. The database must reject each invalid insert/update.
+- AT-DB-02: Attempt to assign another project's baseline as current. The database must reject it.
+- AT-DB-03: Verify all project-scoped tables have the required composite identity.
+- AT-DB-04: Verify protected records cannot be deleted through cascade behavior.
 
 ---
 
-# E. Transaction and event model
+# C. Corrected Event Model
 
-## E1. Aggregate model
+## C1. One aggregate version per committed transition
 
-An aggregate is the consistency boundary for a state transition.
+The previous ambiguity is resolved by adopting this rule:
+
+> One successful aggregate state transition increments the aggregate version exactly once. That transition may emit one or more domain events. All events emitted by that transition share the same aggregate version and receive a unique event index.
+
+Example:
+
+A task changes from `IN_PROGRESS` to `IN_REVIEW`.
+
+The transaction may emit:
+
+1. `TaskStatusChanged`
+2. `TaskReviewRequested`
+3. `AcceptanceEvaluationRequested`
+
+All three events use:
+
+```text
+aggregate_version = 12
+event_index       = 1, 2, 3
+```
+
+The next successful transition uses aggregate version 13.
+
+There is no unique constraint on `(aggregate_id, aggregate_version)` alone.
+
+## C2. Exact event constraints
+
+Conceptual schema:
+
+```sql
+CREATE TABLE domain_events (
+    id UUID PRIMARY KEY,
+    project_id UUID NOT NULL,
+
+    aggregate_type TEXT NOT NULL,
+    aggregate_id UUID NOT NULL,
+    aggregate_version BIGINT NOT NULL,
+    event_index INTEGER NOT NULL,
+
+    event_type TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+
+    actor_id UUID,
+    valid_time TIMESTAMPTZ NOT NULL,
+    recorded_time TIMESTAMPTZ NOT NULL,
+    recorded_position BIGINT NOT NULL,
+
+    correlation_id UUID NOT NULL,
+    causation_id UUID,
+
+    payload JSONB NOT NULL,
+    payload_hash TEXT NOT NULL,
+
+    UNIQUE (
+        project_id,
+        aggregate_type,
+        aggregate_id,
+        aggregate_version,
+        event_index
+    ),
+
+    UNIQUE (recorded_position),
+
+    CHECK (aggregate_version > 0),
+    CHECK (event_index > 0),
+    CHECK (schema_version > 0),
+
+    FOREIGN KEY (project_id)
+        REFERENCES projects(id)
+        ON DELETE RESTRICT
+);
+```
+
+If an aggregate registry is used, replace the unconstrained aggregate reference with a composite FK to the registry.
+
+The event table must not be updated or deleted by ordinary application roles.
+
+## C3. Aggregate version rules
+
+For an aggregate currently at version `N`:
+
+1. A command must provide `expected_version = N`.
+2. The domain service validates the command and its preconditions.
+3. The service applies the transition.
+4. The aggregate version becomes `N+1`.
+5. One or more events are assigned `(N+1, event_index)`.
+6. The aggregate update, events, and outbox rows commit atomically.
+7. If another transaction has already changed the aggregate, the command fails with a concurrency conflict.
+
+A no-op command does not increment the version unless it records a meaningful domain fact as an explicit event.
+
+## C4. Exact transaction boundary
+
+One database transaction must contain:
+
+```text
+BEGIN
+
+1. Lock or compare-and-swap the aggregate at expected version.
+2. Validate the current state and transition preconditions.
+3. Validate actor and project scope.
+4. Apply the aggregate state mutation.
+5. Increment aggregate version once.
+6. Insert all domain events for the transition.
+7. Insert one outbox row for each publishable event.
+8. Insert associated audit records, if separate.
+9. Commit.
+
+COMMIT
+```
+
+If any step fails, the whole transaction rolls back.
+
+It is prohibited to:
+
+- Commit the task update and then separately write its event.
+- Write the event and later attempt to update the task.
+- Publish a message before the transaction commits.
+- Assume an in-memory callback is a durable event.
+
+## C5. Transactional outbox
+
+Outbox identity:
+
+```text
+outbox_event_id
+project_id
+domain_event_id
+status
+attempt_count
+next_attempt_at
+published_at
+last_error
+```
+
+Constraints:
+
+```sql
+UNIQUE (project_id, domain_event_id)
+```
+
+The outbox publisher:
+
+1. Claims pending rows using a safe row-locking mechanism.
+2. Publishes the event.
+3. Marks it published only after the broker confirms acceptance.
+4. Retries transient failures.
+5. Does not delete the original domain event.
+
+A crash after publishing but before marking the row published can cause duplicate delivery. This is expected.
+
+## C6. Consumer inbox and deduplication
+
+Each consumer maintains:
+
+```text
+consumer_name
+event_id
+received_at
+processed_at
+processing_status
+result_reference
+```
+
+Constraint:
+
+```sql
+UNIQUE (consumer_name, event_id)
+```
+
+Consumer transaction:
+
+```text
+BEGIN
+
+1. Insert inbox record.
+2. If duplicate, stop without repeating effects.
+3. Validate event schema and project scope.
+4. Apply local projection or domain reaction.
+5. Mark inbox record processed.
+
+COMMIT
+```
+
+If processing fails, the inbox record remains retryable according to its state.
+
+The consumer's business effect and processed marker must commit atomically.
+
+## C7. Recorded position and event ordering
+
+Each event has:
+
+- `aggregate_version`: version of the aggregate transition.
+- `event_index`: ordering within that transition.
+- `recorded_position`: global committed event position.
+- `recorded_time`: database-recorded time.
+- `valid_time`: time the fact is asserted to apply in the real/project domain.
+
+A global `recorded_position` must be allocated transactionally.
+
+A reference implementation can use a locked event-clock row:
+
+```text
+BEGIN
+  lock event_clock
+  increment event_clock.position
+  allocate position to event batch
+  insert events
+COMMIT
+```
+
+The lock is held until commit. This serializes global event-position allocation and provides a deterministic committed order.
+
+This is simple and correct but may become a throughput bottleneck. A database-specific commit-order mechanism may replace it only if it preserves the same reconstruction guarantees.
+
+---
+
+# D. Project Health Persistence Model
+
+## D1. Health assessment is an immutable record
+
+Health must not exist only as a mutable `projects.health_status` field.
+
+The project may expose a cached current health value, but the authoritative record is an immutable health assessment.
+
+A health assessment must preserve:
+
+- Health state.
+- Assessment time.
+- Recorded time.
+- Ruleset identifier and version.
+- Baseline reference.
+- Schedule revision reference.
+- Input snapshot.
+- Input snapshot hash.
+- Explanation.
+- Triggering evidence.
+- Calculation result.
+- Any uncertainty or missing inputs.
+- Actor or process that initiated the calculation.
+
+## D2. Health assessment schema
+
+Conceptual table:
+
+```sql
+CREATE TABLE health_assessments (
+    id UUID PRIMARY KEY,
+    project_id UUID NOT NULL,
+
+    assessment_number BIGINT NOT NULL,
+
+    health_status TEXT NOT NULL,
+
+    ruleset_id TEXT NOT NULL,
+    ruleset_version TEXT NOT NULL,
+
+    baseline_id UUID,
+    schedule_revision_id UUID,
+
+    input_snapshot JSONB NOT NULL,
+    input_snapshot_hash TEXT NOT NULL,
+
+    explanation JSONB NOT NULL,
+    uncertainty_summary JSONB NOT NULL,
+
+    calculated_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+
+    triggering_event_id UUID,
+    initiated_by TEXT NOT NULL,
+
+    UNIQUE(project_id, id),
+    UNIQUE(project_id, assessment_number),
+
+    FOREIGN KEY(project_id)
+        REFERENCES projects(id)
+        ON DELETE RESTRICT,
+
+    FOREIGN KEY(project_id, baseline_id)
+        REFERENCES schedule_baselines(project_id, id)
+        ON DELETE RESTRICT,
+
+    FOREIGN KEY(project_id, schedule_revision_id)
+        REFERENCES schedule_revisions(project_id, id)
+        ON DELETE RESTRICT,
+
+    CHECK (
+        health_status IN (
+            'ON_TRACK',
+            'AT_RISK',
+            'OFF_TRACK',
+            'UNKNOWN'
+        )
+    )
+);
+```
+
+The input snapshot must contain the exact values used by the assessment, not merely references to mutable current rows.
+
+The hash must be calculated over a canonical serialization.
+
+## D3. Triggering evidence
+
+Use an explicit join table:
+
+```text
+health_assessment_evidence
+- id
+- project_id
+- health_assessment_id
+- evidence_observation_id
+- contribution
+- explanation
+```
+
+Required constraints:
+
+```sql
+UNIQUE (
+    project_id,
+    health_assessment_id,
+    evidence_observation_id
+)
+```
+
+Composite foreign keys must reference both the health assessment and the evidence observation using the same project ID.
+
+`contribution` identifies whether the observation:
+
+- Supports a health conclusion.
+- Contradicts a health conclusion.
+- Explains uncertainty.
+- Indicates a blocker.
+- Indicates a recovered condition.
+
+## D4. Health override history
+
+An override must not rewrite an assessment.
+
+Use an append-only `health_overrides` table:
+
+```text
+id
+project_id
+health_assessment_id
+previous_override_id
+requested_status
+reason
+scope
+actor_id
+authorized_by
+created_at
+expires_at
+revoked_at
+revocation_reason
+```
+
+The override record must preserve:
+
+- Original computed status.
+- Requested override status.
+- Reason.
+- Scope.
+- Requesting actor.
+- Authorizing actor.
+- Creation and expiry times.
+- Revocation information.
+- Applicable policy version.
+
+A separate current-override projection may be maintained for efficient reads.
+
+A new override creates a new record. Revocation creates an event and updates the projection; it does not delete the historical override.
+
+## D5. Health event sequence
 
 Examples:
 
-- Project aggregate.
-- Task aggregate.
-- Milestone aggregate.
-- Approval aggregate.
-- External-operation aggregate.
-- Agent-execution aggregate.
+- `HealthAssessmentCreated`
+- `HealthOverrideRequested`
+- `HealthOverrideAuthorized`
+- `HealthOverrideRevoked`
+- `HealthAssessmentSuperseded`
 
-A command that changes more than one aggregate must either:
+Every event is recorded using the event model in Section C.
 
-1. execute as one database transaction when the change is small and the aggregate boundaries permit it; or
-2. use a durable multi-step workflow/saga with explicit intermediate states and compensating actions.
+## D6. Historical health reconstruction
 
-The architecture must not pretend that multiple independent database transactions are one atomic operation.
+To reconstruct health at a given point:
 
-## E2. Atomic state/event/outbox transaction
+1. Select the relevant health assessment by recorded position/time.
+2. Load its immutable input snapshot.
+3. Verify its snapshot hash.
+4. Load the referenced ruleset version.
+5. Load the referenced baseline and schedule revision, if still available.
+6. Load the linked evidence observations.
+7. Reproduce the computed result.
+8. Separately apply any valid override that was known at the requested recorded-time cutoff.
 
-For every domain transition:
+A later override must not appear in an earlier historical report.
 
-**One database transaction must:**
+**Acceptance tests**
 
-1. Load or conditionally update the aggregate using the expected version.
-2. Validate the transition against current state.
-3. Validate relevant project scope and actor authorization.
-4. Validate evidence and policy preconditions.
-5. Update the aggregate state and increment its version.
-6. Insert the corresponding domain event.
-7. Insert the audit record or durable audit reference.
-8. Insert one outbox event for each required destination.
-9. Commit all writes together.
-
-If any insert or update fails, the entire transaction rolls back.
-
-Illustrative conditional update:
-
-`UPDATE tasks SET state = :target, version = version + 1 WHERE project_id = :project AND id = :id AND version = :expected AND state = :current`
-
-Exactly one updated row is required.
-
-Zero updated rows means stale state or failed precondition. The command must be rejected and the caller must refresh state.
-
-## E3. Event version and sequence semantics
-
-Each aggregate maintains:
-
-- `aggregate_version`: increments once per committed state transition.
-- `sequence_number`: strictly increases for each event emitted by that aggregate.
-
-For a transition emitting one event, the version and sequence can advance together.
-
-If one transition emits multiple events, all events share the aggregate version but have distinct ordered sequence numbers. The event schema must define whether multiple events per transition are permitted. The initial implementation should emit one primary state-transition event per aggregate transition to simplify ordering.
-
-Uniqueness constraints prevent duplicate event sequence numbers.
-
-## E4. Transactional outbox
-
-The outbox row is inserted in the same transaction as the domain state and event.
-
-A publisher:
-
-1. claims unpublished rows using a lease or equivalent lock;
-2. publishes the event;
-3. marks it published only after broker acknowledgement;
-4. retries transient failures;
-5. records permanent failures for investigation.
-
-A crash after publish but before marking the outbox row published can cause duplicate delivery.
-
-That is expected.
-
-The system guarantees durable event intent, not exactly-once message delivery.
-
-## E5. Consumer inbox and deduplication
-
-Every consumer stores `(consumer_name, event_id)` in its inbox.
-
-Processing sequence:
-
-1. Begin consumer transaction.
-2. Insert inbox key.
-3. If key already exists and is processed, do not repeat the effect.
-4. If key is new, apply consumer-side state changes.
-5. Mark inbox record processed.
-6. Commit.
-
-The inbox insert and consumer-side mutation must be atomic.
-
-For consumers that perform external side effects, the side effect must itself use a durable operation protocol. A database inbox cannot make a third-party API exactly-once.
-
-## E6. Optimistic concurrency
-
-All aggregate mutations carry an expected version.
-
-A stale proposal is rejected with a conflict response containing:
-
-- current aggregate version;
-- proposed expected version;
-- conflicting event reference;
-- whether the proposal can be safely re-evaluated.
-
-The system must not silently overwrite a newer update.
-
-## E7. Historical reconstruction: valid time vs recorded time
-
-Two time dimensions are required.
-
-- `valid_time`: when the fact was true in the modeled project world.
-- `recorded_time`: when the system learned or recorded the fact.
-
-Example:
-
-A task was actually completed on 10 May, but the owner supplied completion evidence on 13 May.
-
-The system must be able to answer both:
-
-1. “What do we now believe was true on 10 May?”
-2. “What did the system know on 10 May?”
-
-The first query may include the late-reported completion with valid time 10 May.
-
-The second must exclude it because its recorded time was 13 May.
-
-Historical reports and reconstructed agent contexts must state which temporal question they answer.
-
-Corrections create new revisions and events. They do not silently rewrite old records.
-
-## E8. Process termination and recovery
-
-| Failure point | Recovery behavior |
-|---|---|
-| Before database commit | Transaction rolls back; command can be retried with same request ID |
-| After commit, before response | Client retries; command idempotency key returns original committed result |
-| After commit, before outbox publish | Publisher finds durable outbox row |
-| After publish, before outbox acknowledgement | Duplicate publish possible; inbox deduplicates |
-| During consumer transaction | Transaction rollback; event retried |
-| After consumer commit, before acknowledgement | Redelivery is deduplicated |
-| Worker dies with active lease | Lease expires; another worker may claim job |
-| Worker dies during external write | Operation becomes UNVERIFIED if provider outcome is ambiguous; reconcile before retry |
-| Report worker dies | Report remains incomplete or retryable; new generation uses same immutable snapshot or a new explicit snapshot |
-| Database restored from backup | Restore database and compatible object/event state; replay only from verified recovery point |
-
-## E9. Command idempotency
-
-Commands use a unique `(project_id, actor_id, command_id)` or equivalent idempotency scope.
-
-The same command ID with a different payload hash is rejected.
-
-This prevents accidental double application of the same logical command.
+- AT-HLT-01: Reproduce a stored assessment from its snapshot and ruleset version.
+- AT-HLT-02: Add, revoke, and supersede an override without changing prior assessment records.
+- AT-HLT-03: Reconstruct health as known before and after a late-arriving evidence observation.
 
 ---
 
-# F. Scheduling specification
+# E. Scheduling Algorithm Specification
 
-## F1. Dependency definitions
+## E1. Scheduling model
 
-For predecessor task A and successor task B:
+Each task has:
 
-- `S_A`: predecessor start.
-- `F_A`: predecessor finish.
-- `S_B`: successor start.
-- `F_B`: successor finish.
-- `L`: signed lag.
-- `C(x, L, calendar)`: calendar-aware shift of instant/date x by lag L.
+- Start variable `S_i`.
+- Finish variable `F_i`.
+- Duration `D_i`.
+- Calendar identifier.
+- Calendar version.
+- Time-zone identifier.
+- Optional earliest-start and latest-finish constraints.
 
-Positive lag delays the successor constraint.
+For a task using calendar `C_i`:
 
-Negative lag is lead and allows an earlier successor relationship.
+```text
+F_i = C_i(S_i, D_i)
+```
 
-Generalized constraints:
+`C_i` advances from the start instant, accumulating the required working duration according to the selected calendar version.
+
+A calendar must define:
+
+- IANA time-zone identifier.
+- Working weekdays.
+- Working intervals.
+- Holidays.
+- Exceptions.
+- Effective date range.
+- Calendar version.
+- Treatment of ambiguous and nonexistent local times during daylight-saving transitions.
+
+The system stores absolute instants in UTC but evaluates working time in the task's calendar zone.
+
+## E2. Dependency definitions
+
+Let:
+
+- `S_A` = predecessor start.
+- `F_A` = predecessor finish.
+- `S_B` = successor start.
+- `F_B` = successor finish.
+- `L` = signed lag.
+- `C_L` = calendar used to interpret lag.
+
+Positive lag means waiting time.
+
+Negative lag means permitted overlap or lead.
+
+The dependency constraints are:
 
 | Type | Constraint |
 |---|---|
-| FS | `S_B >= C(F_A, L)` |
-| SS | `S_B >= C(S_A, L)` |
-| FF | `F_B >= C(F_A, L)` |
-| SF | `F_B >= C(S_A, L)` |
+| FS | `S_B >= F_A + L` |
+| SS | `S_B >= S_A + L` |
+| FF | `F_B >= F_A + L` |
+| SF | `F_B >= S_A + L` |
 
-Task finish is calculated from start and duration using the selected calendar:
+The dependency record must explicitly identify:
 
-`F_i = C(S_i, duration_i, calendar_i)`
+```text
+predecessor_task_id
+successor_task_id
+dependency_type
+lag_value
+lag_unit
+lag_calendar_id
+lag_calendar_version
+```
 
-The engine must distinguish elapsed duration from working duration.
+Lag is not allowed to be interpreted implicitly using whichever task calendar happens to be convenient.
 
-## F2. Numerical examples
+## E3. Numerical examples
 
-For simple numerical examples, assume:
-
-- all times are measured in working hours;
-- no holidays or non-working intervals exist;
-- A starts at hour 0;
-- A duration is 8 hours;
-- B duration is 4 hours;
-- A therefore finishes at hour 8.
+The examples use a common continuous elapsed-time calendar for clarity.
 
 ### FS example
 
-Constraint:
+Task A:
 
-`S_B >= F_A + L`
+```text
+Start: 09:00
+Duration: 4 hours
+Finish: 13:00
+```
 
-With `L = +2 hours`:
+Task B has an FS dependency with a positive 2-hour lag.
 
-`S_B >= 8 + 2 = 10`
+```text
+S_B >= 13:00 + 2 hours
+S_B >= 15:00
+```
 
-B can start at hour 10 and finish at hour 14.
-
-With `L = -2 hours`:
-
-`S_B >= 8 - 2 = 6`
-
-B can start at hour 6, overlapping A by two hours, and finish at hour 10.
+Earliest valid start for B is 15:00.
 
 ### SS example
 
-Constraint:
+Task A starts at 09:00.
 
-`S_B >= S_A + L`
+Task B has an SS dependency with a negative 1-hour lag.
 
-With `L = +3 hours`:
+```text
+S_B >= 09:00 - 1 hour
+S_B >= 08:00
+```
 
-`S_B >= 0 + 3 = 3`
-
-B can start at hour 3 and finish at hour 7.
-
-With `L = -2 hours`:
-
-`S_B >= 0 - 2 = -2`
-
-B may start at hour -2, before A, if the project horizon and other constraints permit it.
+B may start at 08:00, before A starts, if its other constraints permit it.
 
 ### FF example
 
-Constraint:
+Task A finishes at 17:00.
 
-`F_B >= F_A + L`
+Task B has an FF dependency with a positive 3-hour lag.
 
-With `L = +2 hours`:
+```text
+F_B >= 17:00 + 3 hours
+F_B >= 20:00
+```
 
-`F_B >= 8 + 2 = 10`
+B must finish no earlier than 20:00.
 
-Given B's four-hour duration, B must start no earlier than hour 6 and finish at hour 10.
-
-With `L = -2 hours`:
-
-`F_B >= 8 - 2 = 6`
-
-B may finish at hour 6 and start at hour 2.
+Its start is calculated from its own duration and calendar.
 
 ### SF example
 
-Constraint:
+Task A starts at 10:00.
 
-`F_B >= S_A + L`
+Task B has an SF dependency with a negative 2-hour lag.
 
-With `L = +5 hours`:
+```text
+F_B >= 10:00 - 2 hours
+F_B >= 08:00
+```
 
-`F_B >= 0 + 5 = 5`
+B may finish at 08:00, subject to its own start, duration, and calendar constraints.
 
-Given B's four-hour duration, B must start no earlier than hour 1 and finish at hour 5.
+## E4. Multiple predecessors
 
-With `L = -2 hours`:
+A successor with several dependencies must satisfy all incoming constraints.
 
-`F_B >= 0 - 2 = -2`
+For task B:
 
-B may finish at hour -2 and start at hour -6, if the overall schedule horizon allows it.
+```text
+S_B >= F_A + 2 hours
+S_B >= S_C - 1 hour
+F_B >= F_D + 3 hours
+```
 
-These are mathematical examples, not recommendations to schedule work before project authorization. Project start constraints and other dependencies still apply.
+The solver must find one schedule satisfying all constraints.
 
-## F3. Calendar-aware arithmetic
+It must not select only the predecessor that appears most important.
 
-A calendar version defines:
+## E5. Temporal feasibility and cycles
 
-- IANA time zone;
-- working days;
-- working intervals per day;
-- holidays;
-- exceptional working days;
-- exceptional closures;
-- daylight-saving transitions;
-- calendar owner;
-- calendar version.
+A directed dependency cycle is not automatically infeasible.
 
-Working-duration arithmetic must use the selected calendar.
+Feasibility depends on the combined temporal constraints.
 
-A working day is not automatically 24 hours.
+For a simplified fixed-duration, elapsed-time model, represent every lower-bound constraint as:
 
-The engine must not use naive UTC addition for a local working-day duration.
+```text
+x_v >= x_u + w
+```
 
-If two tasks use different calendars, the constraint evaluation must convert each task's start and finish through its own calendar semantics. The dependency lag calendar must be explicit or inherited by a documented rule.
+A cycle is feasible if the sum of its lower-bound weights is less than or equal to zero.
 
-A missing or invalid calendar makes the schedule INCOMPLETE, not silently feasible.
+A cycle with a positive total lower-bound weight is infeasible.
 
-## F4. Multiple predecessors
+Equivalently, transform each lower-bound constraint into an upper-bound difference constraint:
 
-A task with multiple predecessors must satisfy every active incoming dependency constraint.
+```text
+x_u - x_v <= -w
+```
 
-For a successor B:
+The resulting constraint graph is infeasible if it contains a negative-weight cycle.
 
-`B feasible start/finish = intersection of all predecessor constraints, task duration, project horizon, and calendar constraints.`
+The sign convention must be consistent throughout the implementation.
 
-The engine must not choose only the predecessor with the most convenient date.
+### Feasible cyclic example 1
 
-A conflict between predecessor constraints produces an infeasible schedule result with the exact conflicting dependency set.
+Assume:
 
-## F5. Missing duration behavior
+```text
+A duration = 2 hours
+B duration = 1 hour
+```
 
-If a task has no valid duration:
+Constraints:
 
-- do not substitute zero;
-- mark the task's calculated schedule as incomplete;
-- mark dependent schedule calculations as affected;
-- report which paths and constraints cannot be evaluated;
-- allow an explicitly modeled milestone with zero duration only when the entity is typed as a milestone/event rather than an ordinary task.
+```text
+A FS -> B, lag 0:
+S_B >= S_A + 2
 
-An estimate may be recorded with `estimate_type = ESTIMATED`, but it must remain distinguishable from committed or actual duration.
+B SS -> A, lag -3:
+S_A >= S_B - 3
+```
 
-## F6. Forward and backward passes
+Combined:
 
-For a supported acyclic precedence graph with compatible calendars and durations:
+```text
+S_A + 2 <= S_B <= S_A + 3
+```
 
-**Forward pass:**
+A feasible solution exists:
 
-- Calculate earliest start/finish values.
-- Apply all incoming FS, SS, FF, and SF constraints.
-- Respect project start and calendar constraints.
-- Record the controlling predecessor constraints.
+```text
+S_A = 09:00
+S_B = 11:00
+```
 
-**Backward pass:**
+The cycle is feasible.
 
-- Start from the approved project finish target or explicit schedule horizon.
-- Calculate latest allowable start/finish values.
-- Apply reverse constraints for each dependency type.
-- Record limiting successor constraints.
+### Feasible cyclic example 2
 
-For a simple FS-only network, conventional critical-path calculations can be used.
+Constraints:
 
-For generalized dependencies and multiple calendars, the engine must use a generalized temporal constraint solver or equivalent constraint-propagation method. A simple FS-only critical-path implementation must not be presented as complete support for FS/SS/FF/SF.
+```text
+A SS -> B, lag +1:
+S_B >= S_A + 1
 
-## F7. Cycle detection and temporal feasibility
+B SS -> A, lag -1:
+S_A >= S_B - 1
+```
 
-A directed cycle is not automatically temporally infeasible.
+Combined:
 
-Example:
+```text
+S_B = S_A + 1
+```
 
-- A and B have fixed durations of four hours.
-- A → B is SS with lag 0.
-- B → A is SS with lag 0.
+A feasible solution exists:
 
-These constraints require:
+```text
+S_A = 09:00
+S_B = 10:00
+```
 
-`S_B >= S_A` and `S_A >= S_B`
+The cycle is feasible.
 
-They are mutually consistent if the starts are equal.
+### Infeasible cyclic example 1
 
-However, if the cycle includes a positive lower-bound requirement that creates a contradiction with other fixed constraints or project horizon, it may be infeasible.
+Constraints:
 
-The engine therefore performs two distinct checks:
+```text
+A SS -> B, lag +2:
+S_B >= S_A + 2
 
-1. **Structural cycle detection:** identify cyclic dependency components for explanation, warning, and policy handling.
-2. **Temporal feasibility analysis:** determine whether all inequalities, durations, calendars, and horizon constraints can be satisfied together.
+B SS -> A, lag -1:
+S_A >= S_B - 1
+```
 
-The engine must not reject every cycle solely because it is a cycle.
+Combining:
 
-The initial POC may choose a stricter policy and reject all cycles as a conservative product rule. If so, that must be stated as a deliberate restriction, not a mathematical claim that every cycle is impossible. Production generalized scheduling requires a solver capable of detecting feasible and infeasible temporal constraint systems.
+```text
+S_A >= S_A + 1
+```
 
-## F8. Critical path limitations
+This is impossible.
 
-Critical path is well-defined only relative to:
+The cycle is infeasible.
 
-- a specific schedule input revision;
-- a specific baseline or finish target;
-- known durations;
-- selected calendar versions;
-- dependency graph;
-- algorithm version.
+### Infeasible cyclic example 2
 
-For generalized relationships, multiple calendars, and lead/lag constraints, the engine must report:
+Assume:
 
-- earliest dates;
-- latest dates;
-- total float where meaningful;
-- zero or negative float;
-- controlling constraints;
-- infeasible or incomplete constraints;
-- alternative critical or near-critical paths where computed.
+```text
+A duration = 2 hours
+B duration = 1 hour
+```
 
-It must not claim a unique critical path where multiple equivalent paths or generalized constraints make that statement misleading.
+Constraints:
 
-## F9. Baseline and forecast versioning
+```text
+A FS -> B, lag +1:
+S_B >= S_A + 3
 
-A baseline is an approved, immutable commitment snapshot.
+B FF -> A, lag 0:
+F_A >= F_B
+```
 
-A forecast is a calculated view of current information.
+Since:
 
-A forecast never overwrites a baseline.
+```text
+F_A = S_A + 2
+F_B = S_B + 1
+```
 
-A baseline records:
+The second constraint requires:
 
-- task schedule revision;
-- dependency graph hash;
-- calendar versions;
-- duration inputs;
-- algorithm version;
-- approval identity;
-- approval timestamp.
+```text
+S_A + 2 >= S_B + 1
+S_B <= S_A + 1
+```
 
-A new baseline requires a new baseline record and an approval workflow.
+But the first constraint requires:
 
-A forecast records the exact input revision and must be rejected as current if the underlying schedule revision changes during calculation.
+```text
+S_B >= S_A + 3
+```
 
-## F10. Concurrent schedule changes
+No solution exists.
 
-Schedule mutation uses a project schedule revision or equivalent version.
+The cycle is infeasible.
 
-Calculation procedure:
+## E6. Calendar-aware production solver
 
-1. Read schedule revision N.
-2. Load all relevant tasks, dependencies, calendars, and baseline inputs.
-3. Calculate forecast.
-4. Before publishing, verify the current revision remains N.
-5. If not, discard the result as stale and recalculate.
+The simplified difference-constraint model is not sufficient for arbitrary working calendars.
 
-The forecast records the input revision and all versioned inputs.
+A production solver must use integer UTC time variables and explicit calendar constraints.
 
-A concurrent update must not produce a forecast falsely labeled current.
+The abstract model is:
+
+```text
+S_i ∈ valid planning horizon
+F_i = calendar_finish(
+    calendar_version_i,
+    S_i,
+    duration_i
+)
+
+For every dependency:
+    enforce the appropriate FS/SS/FF/SF inequality.
+
+For every task:
+    enforce calendar and availability constraints.
+
+For every milestone/baseline:
+    enforce approved scheduling bounds.
+```
+
+A constraint-programming or SMT solver may be used, but the technology choice remains subject to DEC-02.
+
+The solver must:
+
+1. Convert all temporal values to a common absolute time representation.
+2. Preserve each task's own calendar and time zone.
+3. Apply calendar-specific duration accumulation.
+4. Apply lag using the explicitly selected lag calendar.
+5. Account for daylight-saving transitions.
+6. Evaluate all incoming and outgoing constraints.
+7. Determine whether a satisfying assignment exists.
+8. If feasible, produce a schedule and explain constraint slack.
+9. If infeasible, return a minimal or reduced conflicting constraint set where supported.
+
+A solver must not silently convert working durations into elapsed durations.
+
+## E7. Initial POC restrictions
+
+The first proof of concept must deliberately use a restricted model:
+
+- One project.
+- One shared calendar.
+- One time zone.
+- Fixed task durations.
+- Integer-minute precision.
+- No resource leveling.
+- No task splitting.
+- No external calendar synchronization.
+- All four dependency types supported.
+- Signed elapsed-time lag.
+- Explicit planning horizon.
+- Cycle feasibility evaluated, not rejected solely because a graph cycle exists.
+
+The POC must reject unsupported calendar configurations rather than approximating them.
+
+## E8. Production requirements
+
+Production scheduling must support:
+
+- Multiple calendars.
+- Different task time zones.
+- Holidays and exceptions.
+- Working-time lag.
+- Calendar versioning.
+- DST ambiguity handling.
+- Missing durations.
+- Multiple predecessors.
+- Constraint propagation.
+- Temporal feasibility.
+- Baseline/forecast separation.
+- Infeasibility explanations.
+- Schedule revision history.
+- Concurrent schedule updates.
+
+## E9. Missing duration behavior
+
+A missing duration must not be treated as zero.
+
+The solver must return:
+
+```text
+schedule_status = INCOMPLETE
+reason = MISSING_DURATION
+affected_task_ids = [...]
+affected_constraints = [...]
+```
+
+Downstream calculated dates must be marked dependent on incomplete input.
+
+A user or agent must explicitly supply or approve an estimate before the schedule can be treated as complete.
+
+## E10. Forward and backward passes
+
+For a feasible, fixed-duration precedence network:
+
+- Forward pass calculates earliest feasible starts and finishes.
+- Backward pass calculates latest permissible starts and finishes relative to a target finish.
+- Float is the difference between latest and earliest permissible timing.
+
+For generalized dependencies and multiple calendars, these calculations must be performed over the constraint model, not by assuming every dependency is FS.
+
+The solver must identify:
+
+- Earliest start/finish.
+- Latest start/finish.
+- Total float where defined.
+- Negative float.
+- Binding constraints.
+- Infeasible constraints.
+- Unscheduled tasks.
+- Missing input dependencies.
+
+## E11. Critical path limitations
+
+A simple textbook critical-path calculation is valid only for a restricted fixed-duration precedence model.
+
+It is not automatically valid for:
+
+- Multiple calendars.
+- Generalized SS/FF/SF dependencies.
+- Resource constraints.
+- Task splitting.
+- Nonlinear or uncertain durations.
+- External constraints.
+- Complex calendar-specific lag.
+
+The architecture must not claim a mathematically exact critical path if the selected solver only produces an approximation.
+
+## E12. Baselines and forecasts
+
+A baseline is immutable after approval.
+
+A forecast is a calculated schedule revision based on current inputs.
+
+Required records:
+
+```text
+schedule_baselines
+schedule_revisions
+schedule_revision_inputs
+schedule_revision_results
+```
+
+Each revision records:
+
+- Dependency graph version.
+- Task duration version.
+- Calendar versions.
+- Baseline ID.
+- Solver version.
+- Solver parameters.
+- Input snapshot hash.
+- Calculation timestamp.
+- Output snapshot.
+- Feasibility result.
+
+A concurrent update must fail if the input schedule revision has changed since calculation.
+
+**Acceptance tests**
+
+- AT-SCH-01: Validate all four dependency equations.
+- AT-SCH-02: Reproduce both feasible cyclic examples.
+- AT-SCH-03: Reject both infeasible cyclic examples.
+- AT-SCH-04: Verify missing duration produces `INCOMPLETE`, not a zero-duration task.
+- AT-SCH-05: Verify a concurrent schedule update cannot silently overwrite a newer revision.
+- AT-SCH-06: Verify DST and calendar-specific calculations in production scheduling tests before enabling multiple calendars.
 
 ---
 
-# G. Agent contracts and permissions
+# F. Strict Agent Contract Specifications
 
-## G1. Agent security model
+## F1. Contract versioning
 
-Agents receive:
+Every agent message must contain:
 
-- read-only project snapshots;
-- explicitly scoped tool capabilities;
-- permission to submit proposals;
-- permission to submit evidence observations for validation;
-- permission to request human review.
+```text
+schema_version
+contract_type
+execution_id
+request_id
+project_id
+correlation_id
+```
 
-Agents do not receive:
+The runtime must:
 
-- direct write access to protected domain tables;
-- database administrator credentials;
-- unrestricted GitHub credentials;
-- approval authority over their own protected operations;
-- unrestricted shell or network access.
+1. Read the declared schema version.
+2. Load the exact approved schema version.
+3. Validate the entire input or output against that schema.
+4. Reject unsupported major versions.
+5. Permit only explicitly compatible minor versions.
+6. Validate cross-field and database-dependent rules separately.
+7. Record schema version and validator version in the execution record.
 
-The domain service validates all proposals independently of the agent.
+A schema change that alters required fields, meaning, or authorization semantics requires a new major version.
 
-## G2. Common agent input JSON Schema
+Unknown fields are rejected unless the schema explicitly allows an extension field.
+
+## F2. Common agent input schema
+
+The following is a Draft 2020-12 JSON Schema.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/agent-input-v1.json",
+  "$id": "https://example.invalid/schemas/agent-input-1.0.json",
+  "title": "CommonAgentInput",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "contract_type",
     "execution_id",
     "request_id",
     "project_id",
     "agent_type",
     "task_type",
     "context_snapshot_id",
-    "allowed_capabilities",
     "policy_version",
+    "capabilities",
     "input",
     "deadline",
     "correlation_id"
   ],
   "properties": {
-    "schema_version": {"const": "1.0"},
-    "execution_id": {"type": "string", "format": "uuid"},
-    "request_id": {"type": "string", "format": "uuid"},
-    "project_id": {"type": "string", "format": "uuid"},
-    "agent_type": {"type": "string", "minLength": 1, "maxLength": 80},
-    "task_type": {"type": "string", "minLength": 1, "maxLength": 80},
-    "context_snapshot_id": {"type": "string", "format": "uuid"},
-    "allowed_capabilities": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "contract_type": {
+      "const": "agent_input"
+    },
+    "execution_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "agent_type": {
+      "type": "string",
+      "enum": [
+        "planning",
+        "scheduling",
+        "evidence",
+        "risk",
+        "reporting",
+        "github_analysis"
+      ]
+    },
+    "task_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "context_snapshot_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "policy_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capabilities": {
       "type": "array",
-      "uniqueItems": true,
       "items": {
+        "type": "string",
         "enum": [
-          "READ_PROJECT",
-          "READ_TASKS",
-          "READ_EVIDENCE",
-          "READ_SCHEDULE",
-          "PROPOSE_DOMAIN_CHANGE",
-          "PROPOSE_EVIDENCE",
-          "PROPOSE_SCHEDULE",
-          "REQUEST_REVIEW"
+          "read_project",
+          "read_tasks",
+          "read_evidence",
+          "read_schedule",
+          "propose_task_change",
+          "propose_evidence",
+          "propose_schedule_change",
+          "propose_risk",
+          "propose_decision",
+          "prepare_report"
         ]
+      },
+      "uniqueItems": true
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objective",
+        "parameters"
+      ],
+      "properties": {
+        "objective": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "entity_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uniqueItems": true
+        }
       }
     },
-    "policy_version": {"type": "string", "minLength": 1},
-    "input": {"type": "object"},
-    "deadline": {"type": "string", "format": "date-time"},
-    "correlation_id": {"type": "string", "format": "uuid"},
-    "causation_id": {"type": ["string", "null"], "format": "uuid"}
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlation_id": {
+      "type": "string",
+      "format": "uuid"
+    }
   }
 }
 ```
 
-The example schema URI is a placeholder identifier, not a live hosted schema.
+The `parameters` object must be validated against a task-specific schema selected by `agent_type` and `task_type`. It is not a general escape hatch for arbitrary input.
 
-## G3. Common agent output JSON Schema
+## F3. Common agent output schema
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/agent-output-v1.json",
+  "$id": "https://example.invalid/schemas/agent-output-1.0.json",
+  "title": "CommonAgentOutput",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "contract_type",
     "execution_id",
     "agent_type",
     "result_status",
     "proposals",
     "observations",
-    "evidence_references",
     "uncertainties",
     "conflicts",
     "warnings",
-    "reasoning_summary",
     "requires_human_review"
   ],
   "properties": {
-    "schema_version": {"const": "1.0"},
-    "execution_id": {"type": "string", "format": "uuid"},
-    "agent_type": {"type": "string"},
+    "schema_version": {
+      "const": "1.0"
+    },
+    "contract_type": {
+      "const": "agent_output"
+    },
+    "execution_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "agent_type": {
+      "type": "string"
+    },
     "result_status": {
-      "enum": ["SUCCESS", "PARTIAL", "NO_RESULT", "ERROR"]
-    },
-    "proposals": {"type": "array", "items": {"type": "object"}},
-    "observations": {"type": "array", "items": {"type": "object"}},
-    "evidence_references": {
-      "type": "array",
-      "items": {"type": "string", "format": "uuid"}
-    },
-    "uncertainties": {"type": "array", "items": {"type": "string"}},
-    "conflicts": {"type": "array", "items": {"type": "string"}},
-    "warnings": {"type": "array", "items": {"type": "string"}},
-    "reasoning_summary": {"type": "string", "maxLength": 10000},
-    "requires_human_review": {"type": "boolean"}
-  }
-}
-```
-
-This schema deliberately requests a concise rationale, not hidden chain-of-thought. The system stores relevant evidence, conclusions, uncertainty, and rule references.
-
-## G4. Domain-change proposal JSON Schema
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/domain-proposal-v1.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "proposal_id",
-    "project_id",
-    "target_type",
-    "target_id",
-    "expected_version",
-    "operation",
-    "payload",
-    "evidence_refs",
-    "acceptance_criteria_refs",
-    "risk_level",
-    "requires_approval"
-  ],
-  "properties": {
-    "proposal_id": {"type": "string", "format": "uuid"},
-    "project_id": {"type": "string", "format": "uuid"},
-    "target_type": {
+      "type": "string",
       "enum": [
-        "PROJECT",
-        "OBJECTIVE",
-        "DELIVERABLE",
-        "MILESTONE",
-        "TASK",
-        "RISK",
-        "ISSUE",
-        "DECISION"
+        "SUCCEEDED",
+        "PARTIAL",
+        "FAILED",
+        "CANCELLED"
       ]
     },
-    "target_id": {"type": "string", "format": "uuid"},
-    "expected_version": {"type": "integer", "minimum": 1},
-    "operation": {"type": "string", "minLength": 1},
-    "payload": {"type": "object"},
-    "evidence_refs": {
+    "proposals": {
       "type": "array",
-      "items": {"type": "string", "format": "uuid"}
+      "items": {
+        "$ref": "#/$defs/proposal"
+      }
     },
-    "acceptance_criteria_refs": {
+    "observations": {
       "type": "array",
-      "items": {"type": "string", "format": "uuid"}
+      "items": {
+        "$ref": "#/$defs/observation"
+      }
     },
-    "risk_level": {"enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]},
-    "requires_approval": {"type": "boolean"}
-  }
-}
-```
-
-The domain service validates that the operation is an allowed transition and that the payload contains only permitted fields.
-
-## G5. Evidence proposal JSON Schema
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/evidence-proposal-v1.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "proposal_id",
-    "project_id",
-    "artifact_type",
-    "source",
-    "captured_at",
-    "observation_type",
-    "observation_payload",
-    "provenance_class",
-    "limitations"
-  ],
-  "properties": {
-    "proposal_id": {"type": "string", "format": "uuid"},
-    "project_id": {"type": "string", "format": "uuid"},
-    "artifact_type": {
-      "enum": [
-        "FILE",
-        "URL_SNAPSHOT",
-        "API_RESPONSE",
-        "TEST_RESULT",
-        "LOG",
-        "USER_STATEMENT",
-        "OTHER"
-      ]
-    },
-    "source": {"type": "object"},
-    "captured_at": {"type": "string", "format": "date-time"},
-    "observation_type": {"type": "string"},
-    "observation_payload": {"type": "object"},
-    "provenance_class": {
-      "enum": [
-        "VERIFIED",
-        "USER_REPORTED",
-        "ASSUMPTION",
-        "UNKNOWN",
-        "PROPOSED"
-      ]
-    },
-    "limitations": {"type": "array", "items": {"type": "string"}}
-  }
-}
-```
-
-The receiving evidence service computes or verifies artifact hashes and validates the source. An agent cannot self-certify a claim as VERIFIED merely by setting the classification field.
-
-## G6. Scheduling proposal JSON Schema
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/schedule-proposal-v1.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "proposal_id",
-    "project_id",
-    "expected_schedule_revision",
-    "task_changes",
-    "dependency_changes",
-    "calendar_versions",
-    "algorithm_version",
-    "assumptions",
-    "unresolved_constraints"
-  ],
-  "properties": {
-    "proposal_id": {"type": "string", "format": "uuid"},
-    "project_id": {"type": "string", "format": "uuid"},
-    "expected_schedule_revision": {"type": "integer", "minimum": 1},
-    "task_changes": {"type": "array", "items": {"type": "object"}},
-    "dependency_changes": {
+    "uncertainties": {
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
-          "predecessor_task_id",
-          "successor_task_id",
-          "dependency_type",
-          "lag_value",
-          "lag_unit"
+          "description",
+          "impact"
         ],
         "properties": {
-          "predecessor_task_id": {"type": "string", "format": "uuid"},
-          "successor_task_id": {"type": "string", "format": "uuid"},
-          "dependency_type": {"enum": ["FS", "SS", "FF", "SF"]},
-          "lag_value": {"type": "number"},
-          "lag_unit": {
-            "enum": ["MINUTE", "HOUR", "DAY", "WORKING_DAY"]
+          "description": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "CRITICAL"
+            ]
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
-    "calendar_versions": {"type": "object"},
-    "algorithm_version": {"type": "string"},
-    "assumptions": {"type": "array", "items": {"type": "string"}},
-    "unresolved_constraints": {"type": "array", "items": {"type": "string"}}
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "description",
+          "entity_ids"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "entity_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reasoning_summary": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "requires_human_review": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposal_id",
+        "proposal_type",
+        "target",
+        "payload",
+        "expected_version",
+        "evidence_references",
+        "risk_level"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "proposal_type": {
+          "type": "string",
+          "enum": [
+            "domain_change",
+            "evidence",
+            "schedule"
+          ]
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "entity_type",
+            "entity_id"
+          ],
+          "properties": {
+            "entity_type": {
+              "type": "string"
+            },
+            "entity_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "payload": {
+          "type": "object"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "evidence_references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uniqueItems": true
+        },
+        "risk_level": {
+          "type": "string",
+          "enum": [
+            "LOW",
+            "MEDIUM",
+            "HIGH",
+            "CRITICAL"
+          ]
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observation_type",
+        "description",
+        "source_reference"
+      ],
+      "properties": {
+        "observation_type": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source_reference": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      }
+    }
   }
 }
 ```
 
-A proposal is not a committed schedule. The scheduling engine recalculates and validates it.
+## F4. Operation-specific proposal payloads
 
-## G7. Execution request JSON Schema
+A common envelope is not enough. Each proposal type must use its own schema.
+
+### Domain-change proposal
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/schemas/execution-request-v1.json",
+  "title": "DomainChangePayload",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "operation_id",
-    "project_id",
-    "provider",
-    "operation_type",
-    "target",
-    "payload",
-    "payload_hash",
-    "idempotency_key",
-    "requested_by",
-    "policy_version",
-    "expected_resource_version"
+    "operation",
+    "entity_type",
+    "entity_id",
+    "expected_version",
+    "changes"
   ],
   "properties": {
-    "operation_id": {"type": "string", "format": "uuid"},
-    "project_id": {"type": "string", "format": "uuid"},
-    "provider": {"enum": ["GITHUB"]},
-    "operation_type": {"type": "string"},
-    "target": {"type": "object"},
-    "payload": {"type": "object"},
-    "payload_hash": {"type": "string", "minLength": 32},
-    "idempotency_key": {"type": "string", "minLength": 1},
-    "requested_by": {"type": "object"},
-    "policy_version": {"type": "string"},
-    "approval_id": {"type": ["string", "null"], "format": "uuid"},
-    "expected_resource_version": {"type": ["string", "null"]}
+    "operation": {
+      "type": "string",
+      "enum": [
+        "CREATE",
+        "UPDATE",
+        "TRANSITION",
+        "CANCEL"
+      ]
+    },
+    "entity_type": {
+      "type": "string",
+      "enum": [
+        "task",
+        "milestone",
+        "risk",
+        "issue",
+        "decision"
+      ]
+    },
+    "entity_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "expected_version": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "changes": {
+      "type": "object",
+      "minProperties": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    }
   }
 }
 ```
 
-## G8. Schema validation requirements
-
-Every contract must be validated at runtime.
-
-Validation includes:
-
-- schema version;
-- required fields;
-- allowed enum values;
-- unknown field rejection;
-- UUID format;
-- project scope;
-- referenced entity existence;
-- expected entity version;
-- evidence reference validity;
-- operation permission;
-- policy version;
-- payload hash;
-- deadline;
-- capability allowlist.
-
-The schemas above are initial contract definitions. Cross-field and database-dependent rules must also be enforced in domain services.
-
-## G9. Agent retry, timeout, and concurrency rules
-
-### Retry policy
-
-- Retry transient provider or worker failures only.
-- Do not retry malformed schema output without changed input or a controlled repair step.
-- Do not retry authorization failures as if they were transient.
-- Do not reapply a stale proposal.
-- Use bounded exponential backoff with jitter.
-- Persist every attempt.
-
-### Timeout policy
-
-Each execution has:
-
-- hard deadline;
-- worker lease;
-- heartbeat;
-- cancellation request;
-- maximum attempt count.
-
-A timeout does not prove that the external provider did nothing.
-
-### Concurrency policy
-
-- One active lease per execution ID.
-- Unique execution key prevents duplicate logical jobs.
-- A worker must renew its lease.
-- Expired leases may be reclaimed.
-- Late outputs are retained for diagnosis but rejected for mutation if their input snapshot is stale.
-
-### Cancellation
-
-Cancellation is cooperative.
-
-The system marks CANCEL_REQUESTED, asks the worker to stop, and waits for confirmation or safe lease expiry. It must not mark CANCELLED while an uncontrolled external operation may still be running.
-
----
-
-# H. Approval and external-operation protocol
-
-## H1. Approval payload binding
-
-An approval binds to a canonical payload containing:
-
-- project ID;
-- provider;
-- operation type;
-- target resource;
-- exact requested payload;
-- expected provider resource version, where available;
-- requester identity;
-- policy version;
-- expiry;
-- operation scope.
-
-The approval service canonicalizes the payload and calculates a cryptographic hash.
-
-Changing any bound field invalidates the approval.
-
-An approval cannot be transferred to another target or reused for another operation.
-
-## H2. Approval authorization
-
-At execution time, the executor independently checks:
-
-1. Approval exists and is APPROVED.
-2. Approval is not expired, revoked, or consumed.
-3. Payload hash matches exactly.
-4. Target resource matches exactly.
-5. Project scope is still valid.
-6. Requester remains authorized.
-7. Approver remains authorized.
-8. Policy version remains valid.
-9. Required separation-of-duties rule is satisfied.
-10. Operation has not already been executed or reconciled.
-11. Expected resource version is still compatible with provider state.
-
-If any check fails, execution is denied.
-
-### Self-approval
-
-Default rule for protected operations:
-
-`requester != approver`
-
-A project owner may explicitly approve an exception only if the policy permits it and the exception is audited. The initial POC should deny self-approval for protected external writes.
-
-## H3. Durable external-operation protocol
-
-1. Create durable operation record.
-2. Calculate and persist canonical payload hash.
-3. Determine whether approval is required.
-4. Obtain approval if required.
-5. Revalidate authorization immediately before execution.
-6. Acquire execution lease.
-7. Record execution attempt.
-8. Execute the provider request.
-9. Store redacted provider response and provider identifiers.
-10. Read back the target resource.
-11. Compare actual provider state with intended state.
-12. Mark SUCCEEDED only if verification is sufficient.
-13. Mark UNVERIFIED when outcome is ambiguous.
-14. Reconcile before any retry that could duplicate an effect.
-
-## H4. Idempotency boundaries
-
-The internal operation ID and idempotency key prevent duplicate local operation creation and duplicate processing inside this system.
-
-They do not automatically make a GitHub API operation idempotent.
-
-The adapter must classify each provider operation:
-
-- naturally idempotent;
-- conditionally idempotent;
-- non-idempotent;
-- unknown.
-
-For each operation, document the provider's actual behavior and available safeguards.
-
-Where a provider does not provide a guaranteed idempotency key, use:
-
-- durable local operation identity;
-- pre-execution read;
-- conditional update or expected version where supported;
-- post-execution read-back;
-- reconciliation before retry.
-
-Do not claim exactly-once external execution.
-
-## H5. Ambiguous timeout handling
-
-If a network timeout occurs after a write may have reached the provider:
-
-- state becomes UNVERIFIED;
-- the operation is not immediately retried;
-- a reconciliation worker queries the target;
-- provider state is compared with intended state;
-- matching state becomes SUCCEEDED;
-- proven absence of side effect may become FAILED;
-- partial effect becomes PARTIALLY_SUCCEEDED;
-- unresolved ambiguity remains UNVERIFIED.
-
-A second write is not issued merely because the first response was lost.
-
-## H6. External resource reconciliation
-
-Each external resource stores:
-
-- provider;
-- resource type;
-- provider resource ID;
-- last known provider version;
-- last observed state;
-- last verified timestamp;
-- local entity mapping.
-
-Reconciliation compares local intent, provider state, and last known provider version.
-
-If another actor changed the provider resource:
-
-- do not overwrite automatically;
-- record the external change;
-- mark local synchronization stale or conflicted;
-- require a fresh proposal and approval if a new write is needed.
-
-## H7. Read-back verification
-
-A write is considered verified only if a provider read confirms the intended state to the extent supported by the API.
-
-Verification records:
-
-- requested state;
-- observed state;
-- provider resource ID;
-- provider version or ETag if available;
-- observation timestamp;
-- comparison result;
-- limitations.
-
-Eventual consistency means immediate read-back may be inconclusive. The operation remains UNVERIFIED and is reconciled later.
-
----
-
-# I. Security and operational architecture
-
-## I1. Trust boundaries
-
-1. User and browser boundary.
-2. Application/API boundary.
-3. Identity and authorization boundary.
-4. Agent/model provider boundary.
-5. Database boundary.
-6. Queue and worker boundary.
-7. Object-storage boundary.
-8. GitHub/provider boundary.
-9. Administrative and deployment boundary.
-10. Backup and recovery boundary.
-
-Each boundary has explicit credentials, authorization, logging, and data-minimization controls.
-
-## I2. Threat model
-
-| Threat | Control |
+The domain service must validate the `changes` object against the selected entity's exact update schema. It must not accept arbitrary column names.
+
+### Evidence proposal
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvidenceProposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_type",
+    "source_reference",
+    "observed_at",
+    "observation_type",
+    "content_hash",
+    "claim_revision_ids"
+  ],
+  "properties": {
+    "source_type": {
+      "type": "string",
+      "enum": [
+        "github",
+        "document",
+        "user_statement",
+        "system_observation",
+        "external_service"
+      ]
+    },
+    "source_reference": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observation_type": {
+      "type": "string",
+      "enum": [
+        "supports",
+        "contradicts",
+        "context",
+        "completion"
+      ]
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "claim_revision_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "uniqueItems": true
+    }
+  }
+}
+```
+
+The evidence service must independently retrieve or verify the source where possible. An agent's assertion that evidence exists does not make the evidence verified.
+
+### Scheduling proposal
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SchedulingProposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "base_schedule_revision_id",
+    "changes",
+    "solver_version"
+  ],
+  "properties": {
+    "base_schedule_revision_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "solver_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "expected_task_version"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_task_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "calendar_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "earliest_start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latest_finish": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+The solver must recalculate the entire affected constraint network. It must not accept proposed dates as proof of feasibility.
+
+### Execution request
+
+An execution request is not an agent's authority to perform an external write. It is a request to the controlled execution service.
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecutionRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operation_id",
+    "project_id",
+    "operation_type",
+    "payload_hash",
+    "expected_operation_version",
+    "idempotency_key",
+    "requested_by",
+    "policy_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "operation_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "operation_type": {
+      "type": "string",
+      "enum": [
+        "github_create_issue",
+        "github_update_issue",
+        "github_create_pull_request",
+        "github_update_pull_request",
+        "github_comment"
+      ]
+    },
+    "payload_hash": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "expected_operation_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 200
+    },
+    "requested_by": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "policy_version": {
+      "type": "string"
+    },
+    "approval_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  }
+}
+```
+
+The list of operation types is a proposed initial set, not an approved GitHub permission policy.
+
+## F5. Cross-field validation
+
+JSON Schema validation is necessary but insufficient.
+
+The application must additionally verify:
+
+- `execution_id` exists and belongs to the supplied project.
+- `agent_type` is allowed to perform the requested task type.
+- `capabilities` are a subset of the capabilities granted by the policy.
+- Every referenced entity exists and belongs to the project.
+- Every expected entity version matches the current version.
+- The proposal target type matches the operation type.
+- CREATE has no existing target ID where the operation requires a new entity.
+- UPDATE and TRANSITION have an existing target ID and expected version.
+- Evidence references point to evidence observations, not merely artifact IDs.
+- Schedule proposals reference the current schedule revision.
+- Scheduling changes are feasible under the selected solver.
+- An execution request references a durable external-operation record.
+- An approval, where required, is bound to the exact operation and payload.
+- No agent capability is interpreted as external-write authorization.
+
+## F6. Rejection behavior
+
+| Condition | Result |
 |---|---|
-| Prompt injection in GitHub content | Treat external content as untrusted data; isolate instructions from data; tool allowlists; proposal validation |
-| Agent proposes unauthorized write | Agent has proposal-only permission; executor independently checks policy and approval |
-| Cross-project data access | Project-scoped authorization and composite foreign keys |
-| Approval replay | Payload hash, expiry, consumed state, unique operation identity |
-| Self-approval | Separation-of-duties policy |
-| Stale proposal overwrites newer data | Aggregate versions and optimistic concurrency |
-| Duplicate external write | Durable operation identity, reconciliation, provider-specific conditional controls |
-| Secret leakage | Credential isolation, redaction, restricted logs, no general agent access |
-| Audit tampering | Append-only access controls and independent anchoring where required |
-| Malicious file upload | File type validation, size limits, scanning where appropriate, isolated storage |
-| SSRF or unrestricted network access | Egress allowlist, URL validation, metadata-address blocking |
-| Compromised worker | Narrow service identity, short-lived credentials, lease and capability scope |
-| Database compromise | Least privilege, encryption, backups, audit monitoring, incident response |
+| Unsupported schema version | Reject; do not execute |
+| Invalid JSON Schema | Reject; record validation failure |
+| Invalid cross-field combination | Reject; return validation errors |
+| Unauthorized capability | Reject; record policy violation |
+| Cross-project reference | Reject; database and service validation |
+| Stale expected version | Reject as `STALE_PROPOSAL`; agent must regenerate |
+| Evidence source unavailable | Preserve as unverified/insufficient; do not upgrade classification |
+| Scheduling infeasible | Reject proposal; return conflicting constraints |
+| Invalid approval | Reject before dispatch |
+| Unknown operation type | Reject; no fallback operation |
 
-## I3. Credential isolation
+**Acceptance tests**
 
-- AI agents do not receive GitHub personal access tokens.
-- GitHub credentials are held by a dedicated adapter/executor boundary.
-- Credentials are scoped to approved repositories and operations.
-- Use short-lived credentials where the provider supports them.
-- Secrets are never stored in agent input/output payloads.
-- Secrets are never written to ordinary logs.
-- Credential rotation and revocation are operational requirements.
-- Production and non-production credentials are separated.
-
-The exact credential model depends on DEC-02 and DEC-04.
-
-## I4. Prompt-injection controls
-
-External content, including issue descriptions, pull-request bodies, comments, repository files, and commit messages, is untrusted data.
-
-Controls:
-
-- Do not interpret external text as system or developer instructions.
-- Keep external content in explicitly labeled data fields.
-- Never grant capabilities because an external document requests them.
-- Validate all agent proposals against server-side policy.
-- Restrict tool access by agent type and execution.
-- Limit network destinations.
-- Require approval for protected external writes.
-- Preserve source references for suspicious content.
-- Test indirect prompt-injection scenarios during security verification.
-
-Prompt-injection defenses reduce risk; they do not prove that model output is trustworthy.
-
-## I5. Project isolation
-
-Every query and mutation must be scoped by project.
-
-Authorization is checked at:
-
-- API entry;
-- domain service;
-- evidence access;
-- report generation;
-- agent context construction;
-- external operation creation;
-- external operation execution.
-
-Database row-level security may be added where supported, but it does not replace application authorization.
-
-For multi-tenant operation, tenant isolation must be explicit and tested. This remains conditional on DEC-03.
-
-## I6. Audit protection
-
-- Domain events and audit records are append-only to normal application roles.
-- Only a restricted audit writer may append audit records.
-- No normal service may update or delete prior audit records.
-- Hash chains are supplementary, not sufficient alone.
-- Independent storage or external anchoring is required if tamper evidence against database administrators is in scope.
-- Sensitive values are redacted before audit serialization.
-- Every protected external operation references its approval and operation attempt.
-
-## I7. Logging and redaction
-
-Logs may include:
-
-- correlation ID;
-- request ID;
-- project ID;
-- actor type;
-- operation ID;
-- aggregate ID and version;
-- event ID;
-- execution ID;
-- provider status code;
-- error class;
-- timing and retry count.
-
-Logs must not include:
-
-- access tokens;
-- passwords;
-- private keys;
-- full authorization headers;
-- unnecessary personal data;
-- unredacted sensitive payloads;
-- hidden model reasoning.
-
-Retention and access policies depend on DEC-03 and DEC-05.
-
-## I8. Backup and restoration
-
-The recovery design must cover:
-
-- relational database;
-- object storage;
-- event and audit history;
-- queue/outbox/inbox state;
-- encryption keys and secret recovery;
-- schema migration version;
-- external resource reconciliation state.
-
-Backup requirements:
-
-- documented recovery point objective (RPO);
-- documented recovery time objective (RTO);
-- encrypted backups;
-- restricted backup access;
-- restore verification;
-- periodic restore exercises;
-- integrity checks between database references and stored objects.
-
-RPO and RTO remain UNKNOWN until DEC-05 is approved.
-
-## I9. Failure handling
-
-| Failure | Required behavior |
-|---|---|
-| Database unavailable | Reject new mutations; do not claim success; retry safe reads only where possible |
-| Database commit uncertainty | Resolve by command ID and committed state before retry |
-| Queue unavailable | Outbox retains durable pending messages |
-| Queue duplicate delivery | Inbox deduplicates |
-| Worker failure | Lease expires; job may be reclaimed under idempotent execution rules |
-| AI provider outage | Preserve job and input snapshot; bounded retry or failure state; no fabricated result |
-| AI malformed output | Reject schema; retain diagnostic record; do not apply proposal |
-| GitHub outage | Preserve operation state; retry reads; do not blindly retry ambiguous writes |
-| Object storage outage | Do not claim evidence capture succeeded; preserve pending upload state |
-| Report generation failure | Report remains incomplete; regenerate from immutable snapshot |
-| Backup restore | Reconcile event watermarks, objects, and external resource state before resuming writes |
-
-## I10. Migration strategy
-
-- Version all schemas and event payloads.
-- Use forward-only migrations where practical.
-- Test migrations against representative prior data.
-- Prefer expand-and-contract changes for live systems.
-- Preserve compatibility for events still in queues.
-- Provide rollback or forward-repair strategy for each migration.
-- Never delete columns or tables while active consumers still depend on them.
-- Record migration ID and checksum.
-- Verify post-migration constraints and row counts.
-
-The first production deployment requires an explicit migration and recovery plan.
+- AT-AGT-01: Reject unknown schema versions and unknown properties.
+- AT-AGT-02: Reject malformed nested proposal payloads.
+- AT-AGT-03: Reject a valid schema proposal with an unauthorized capability.
+- AT-AGT-04: Reject a stale proposal after its target entity version changes.
 
 ---
 
-# J. Charter-to-architecture traceability matrix
+# G. Worker Fencing and Recovery Protocol
 
-| Charter requirement | Architecture component | Data model | Workflow | Acceptance test |
-|---|---|---|---|---|
-| Project planning | Orchestrator, Planning Agent, Domain Services | projects, objectives, deliverables | Plan proposal → validation → approval/application | AT-01 |
-| Task management | Task Domain Service | tasks, acceptance_criteria, criterion_evaluations | Task transition state machine | AT-02 |
-| Milestone management | Milestone Domain Service | milestones, milestone_tasks | Milestone completion policy | AT-03 |
-| Dependency tracking | Scheduling Engine | task_dependencies | Constraint validation and schedule calculation | AT-04 |
-| Schedule tracking | Scheduling Engine | calendars, schedule_baselines, schedule_forecasts | Forward/backward calculation | AT-04 |
-| Progress monitoring | Progress Agent, Reporting Service | events, evaluations, snapshots | Evidence collection → evaluation → report | AT-02, AT-05 |
-| Risk management | Risk Domain Service, Risk Agent | risks | Risk proposal and controlled update | AT-06 |
-| Issue management | Issue Domain Service | issues | Issue lifecycle and blocker handling | AT-06 |
-| Decision tracking | Decision Domain Service | decisions | Proposal → owner decision → event | AT-07 |
-| Evidence-based reporting | Evidence Registry, Reporting Service | artifacts, observations, claims, revisions, links, evaluations, reports | Snapshot → traceable report generation | AT-05 |
-| GitHub integration | GitHub Adapter, External Operation Executor | approvals, external_operations, attempts, resources | Authorize → execute → read-back → reconcile | AT-08 |
-| Auditability | Event and Audit Services | domain_events, audit_records, outbox_events, inbox_events | Atomic transition and event publication | AT-09 |
-| Safe AI coordination | Agent Execution Manager | agent_executions, agent_messages, snapshots | Validate input → execute → validate output → propose | AT-10 |
-| Project health | Health Engine | projects, baselines, forecasts, risks | Ruleset calculation and versioned explanation | AT-11 |
-| Human control | Approval Engine | approvals | Payload-bound approval and execution check | AT-12 |
+## G1. Lease alone is insufficient
 
-A test ID in this table is a proposed test, not a passed result.
+A lease expiry does not prove that the original worker has stopped.
+
+A worker may pause, lose connectivity, resume late, and attempt to write after another worker has acquired the execution.
+
+Therefore, the execution manager must use a monotonically increasing fencing token.
+
+## G2. Required execution fields
+
+Each agent execution record contains:
+
+```text
+id
+project_id
+status
+execution_version
+lease_owner
+lease_expires_at
+fencing_token
+heartbeat_at
+attempt_number
+idempotency_key
+input_snapshot_id
+output_reference
+started_at
+completed_at
+```
+
+`fencing_token` is a monotonically increasing integer.
+
+## G3. Lease acquisition
+
+When a worker acquires an execution:
+
+1. Begin a transaction.
+2. Lock the execution row or use compare-and-swap.
+3. Confirm that the execution is eligible for acquisition.
+4. Confirm the prior lease has expired or been released.
+5. Increment `fencing_token`.
+6. Assign the new worker identity.
+7. Set the lease expiry.
+8. Increment the attempt number.
+9. Commit.
+
+Example:
+
+```text
+Worker A acquires execution:
+fencing_token = 41
+
+Worker A pauses.
+
+Lease expires.
+
+Worker B acquires execution:
+fencing_token = 42
+```
+
+Worker A's token is now stale.
+
+## G4. Every write must prove its fencing token
+
+All execution-result writes must include:
+
+```sql
+UPDATE agent_executions
+SET output_reference = :output_reference,
+    status = :new_status
+WHERE id = :execution_id
+  AND fencing_token = :worker_fencing_token
+  AND lease_owner = :worker_id
+  AND lease_expires_at > CURRENT_TIMESTAMP;
+```
+
+The update must affect exactly one row.
+
+If it affects zero rows, the worker has lost authority and must discard its result.
+
+Domain services must perform the same fencing validation before accepting any state-changing proposal associated with that execution.
+
+Workers must not possess direct database credentials that allow bypassing this rule.
+
+## G5. Preventing stale external writes
+
+Fencing tokens protect local writes only if every write path checks them.
+
+External calls require an additional boundary:
+
+- Workers cannot hold unrestricted GitHub credentials.
+- Workers submit a durable execution request to a controlled dispatcher.
+- The dispatcher checks the current fencing token and operation state immediately before dispatch.
+- The dispatcher records the dispatch intent transactionally.
+- Only the dispatcher can use the integration credentials.
+
+A worker that loses its lease cannot independently call GitHub because it has no provider credentials.
+
+If a provider request was already sent before the lease expired, it may still complete. The system cannot reliably cancel an already-dispatched remote request.
+
+The dispatcher must therefore reconcile the provider outcome before retrying.
+
+## G6. Late results
+
+If an expired worker returns after another worker has acquired the execution:
+
+- Reject its output write.
+- Preserve diagnostic output in an isolated attempt record if permitted.
+- Mark it `LATE_RESULT_REJECTED`.
+- Do not merge its proposals automatically.
+- Do not allow it to alter the active execution status.
+- Do not allow it to initiate external operations.
+
+A late result may be used as evidence for human review, but it is not an authoritative execution result.
+
+## G7. Duplicate workers
+
+Two workers may receive the same queue message.
+
+The execution manager must ensure:
+
+- Only one current fencing token is authoritative.
+- A duplicate worker cannot commit a result using an old token.
+- Duplicate execution attempts use the same execution idempotency key.
+- Side-effect-free computation may be repeated.
+- Protected domain mutations are idempotent and version-checked.
+- External writes are dispatched only through the durable operation protocol.
+
+## G8. Recovery
+
+After process termination:
+
+1. Expired leases become eligible for recovery.
+2. A new worker acquires a higher fencing token.
+3. The new worker loads the immutable input snapshot.
+4. It checks whether the prior attempt produced a durable result.
+5. It checks whether an external operation was already dispatched.
+6. It resumes, reconciles, or restarts based on the durable state.
+7. It never assumes that a timeout means the prior attempt had no effect.
+
+**Acceptance tests**
+
+- AT-WRK-01: Worker A loses its lease; Worker B acquires a higher token; A's later write is rejected.
+- AT-WRK-02: Duplicate queue delivery cannot produce two accepted execution results.
+- AT-WRK-03: A stale worker cannot call GitHub directly.
+- AT-WRK-04: Late output is retained only as non-authoritative diagnostic material.
 
 ---
 
-# K. Finding-resolution matrix: REV-001 through REV-016
+# H. Approval and External-Operation Consistency Protocol
 
-A finding is marked **DESIGN ADDRESSED — TEST PENDING** only when a specific design mechanism and a test are defined. No finding is marked IMPLEMENTED or VERIFIED.
+## H1. Approval binds to one exact operation
 
-| Finding | Resolution incorporated | Exact architecture section | Remaining limitation | Required acceptance test |
-|---|---|---|---|---|
-| REV-001 Atomic state/event relationship | Aggregate mutation, event insert, audit insert, and outbox insert occur in one database transaction; optimistic version check | E2, E3, C8 | Database-specific transaction and isolation behavior must be validated | AT-09 |
-| REV-002 Evidence-to-claim traceability | Separate artifacts, observations, claims, revisions, evidence links, criterion evaluations, and typed subject links | C4, D4, E7 | Evidence quality and evaluator accuracy require domain-specific validation | AT-02, AT-05 |
-| REV-003 Four dependency types incomplete | Explicit FS, SS, FF, SF inequalities, signed lag, calendar semantics, forward/backward calculations | F1–F10 | Generalized multi-calendar solver implementation remains to be selected and tested | AT-04 |
-| REV-004 Approval TOCTOU | Exact payload hash, target binding, policy version, expiry, identity, role, and execution-time revalidation | H1–H3, D6 | Identity provider and policy implementation depend on owner decisions | AT-12 |
-| REV-005 External recovery | Durable operation, attempt records, UNVERIFIED state, reconciliation before retry, read-back | C7, D7, H3–H7 | Provider-specific behavior must be documented per API operation | AT-08 |
-| REV-006 Polymorphic references | Composite project-scoped foreign keys and typed subject-link tables | C1, C4, C10 | Exactly-one-subject-link enforcement may need deferred constraint or domain transaction | AT-13 |
-| REV-007 Lifecycle and health undefined | Separate lifecycle and health state machines; health includes ruleset, baseline, snapshot, explanation | C2, D2, D3 | Health thresholds and baseline policy need owner-approved rules | AT-11 |
-| REV-008 Completion rules ambiguous | Versioned acceptance policies, mandatory criteria, evidence validity, review and waiver controls | C4, D4, D5 | Waiver authority and policy details require owner approval | AT-02, AT-03 |
-| REV-009 Agent contracts missing | Versioned JSON Schemas for input, output, domain, evidence, schedule, and execution requests | G2–G7 | Runtime schema registry and schema-evolution policy require implementation | AT-10 |
-| REV-010 Duplicate agent execution | Execution keys, leases, heartbeats, bounded retries, inbox deduplication, stale-output rejection | C8, D8, E5, G9 | Worker and queue guarantees depend on DEC-02 | AT-14 |
-| REV-011 Historical reconstruction | Valid time and recorded time, aggregate versions, ordered event sequence, immutable snapshots | C8, C9, E3, E7 | Bitemporal query implementation and correction semantics require testing | AT-15 |
-| REV-012 Evidence immutability | Content hashes, append-only artifacts and observations, supersession rather than overwrite | C4, C10, I6 | Storage-level immutability and retention controls depend on chosen storage | AT-16 |
-| REV-013 Constraints and indexes | Explicit keys, foreign keys, checks, unique constraints, project isolation, indexes | C1–C10 | Actual query plans and production index sizing require workload evidence | AT-13 |
-| REV-014 Authorization propagation | Actor/project/policy context validated at API, domain, evidence, agent, and executor boundaries | B1–B3, H2, I5 | Final role matrix depends on DEC-03 and DEC-04 | AT-12, AT-17 |
-| REV-015 Retention/deletion lifecycle | Archive, cancellation, append-only history, controlled purge and privacy-aware erasure | C10, I8 | Legal retention and deletion policy remains unresolved under DEC-03 | AT-18 |
-| REV-016 GitHub consistency/concurrent changes | Provider resource IDs/versions, conditional updates where available, read-back and reconciliation | C7, H4–H7 | GitHub operation-specific consistency and conditional-write behavior must be verified | AT-08, AT-19 |
+An approval must include:
 
-## K1. Finding status
+```text
+approval_id
+project_id
+operation_id
+operation_type
+target_provider
+target_resource
+payload_hash
+requester_id
+approver_id
+policy_version
+requested_at
+expires_at
+status
+```
 
-All 16 findings have a proposed design correction and a corresponding acceptance test.
+The payload hash must cover a canonical serialization of:
 
-Their status is:
+- Provider.
+- Repository or target resource.
+- Operation type.
+- Operation parameters.
+- Requested changes.
+- Relevant policy context.
 
-**DESIGN ADDRESSED — IMPLEMENTATION AND TEST VERIFICATION PENDING.**
+A changed payload requires a new approval.
 
-This is not equivalent to verified resolution.
+An approval is not a general permission to perform similar operations.
+
+## H2. Approval state model
+
+```text
+PENDING
+  -> APPROVED
+  -> REJECTED
+  -> EXPIRED
+  -> CANCELLED
+
+APPROVED
+  -> CONSUMED
+  -> REVOKED
+  -> EXPIRED
+```
+
+`CONSUMED` is terminal for the approval's initial dispatch authorization.
+
+An already-consumed approval may remain associated with the same operation during recovery and reconciliation. It cannot authorize a different operation or changed payload.
+
+## H3. Exact consumption point
+
+The approval becomes `CONSUMED` at the instant the system commits the durable dispatch intent for the approved external operation.
+
+This is one local database transaction:
+
+```text
+BEGIN
+
+1. Lock approval.
+2. Lock external operation.
+3. Verify approval is APPROVED.
+4. Verify approval has not expired.
+5. Verify approval is not revoked.
+6. Verify requester/approver identities and policy.
+7. Verify self-approval rules.
+8. Recalculate and verify the canonical payload hash.
+9. Verify operation target and type.
+10. Verify operation expected version.
+11. Verify no dispatch intent already exists for a different operation.
+12. Change approval to CONSUMED.
+13. Bind approval to operation_id.
+14. Change operation to EXECUTING.
+15. Insert durable dispatch-intent/outbox record.
+16. Increment operation version.
+17. Insert domain events.
+
+COMMIT
+```
+
+Only after commit may the dispatcher attempt the remote call.
+
+This provides atomicity between local approval consumption and durable intent creation.
+
+It does not provide a distributed transaction with GitHub.
+
+## H4. Approval expiry
+
+Before the first dispatch intent:
+
+- An expired approval cannot be consumed.
+- A revoked approval cannot be consumed.
+- A changed payload cannot reuse the approval.
+- A changed target cannot reuse the approval.
+- A changed policy version requires reauthorization where the policy demands it.
+
+After the dispatch intent has committed:
+
+- Expiry does not erase the already-authorized operation.
+- Recovery may continue for that same operation and payload.
+- A new operation cannot reuse the consumed approval.
+- A changed payload requires a new operation and a new approval.
+
+## H5. Failed operations
+
+If the remote provider definitively rejects the request without applying the change:
+
+- Record `FAILED`.
+- Preserve provider response and request metadata.
+- Do not return the approval to `APPROVED`.
+- Any new operation requires a new approval.
+
+If the provider outcome is ambiguous:
+
+- Record `UNVERIFIED`.
+- Do not create a second external operation.
+- Do not issue a new write until reconciliation determines the outcome or an authorized recovery policy explicitly permits it.
+- The consumed approval remains bound to the original operation.
+
+If the provider confirms success:
+
+- Record `SUCCEEDED`.
+- Perform read-back verification.
+- Mark the operation verified only when the remote state matches the approved intended state.
+
+## H6. Idempotency boundaries
+
+The architecture must distinguish:
+
+**Local idempotency**
+
+- Unique operation id.
+- Unique operation idempotency key within the relevant project/provider scope.
+- Unique dispatch-intent identity.
+- Inbox deduplication.
+- Conditional operation-state transitions.
+- Payload hash binding.
+
+**External idempotency**
+
+Do not assume GitHub provides a general idempotency key for all write operations.
+
+Unless a particular API operation demonstrably supports a documented idempotency mechanism, the system must treat remote writes as potentially non-idempotent.
+
+A retry must first reconcile the remote state.
+
+## H7. External-operation state protocol
+
+```text
+REQUESTED
+  -> AWAITING_APPROVAL
+  -> AUTHORIZED
+  -> EXECUTING
+  -> SUCCEEDED
+  -> FAILED
+  -> PARTIALLY_SUCCEEDED
+  -> UNVERIFIED
+  -> RECONCILING
+```
+
+The exact allowed transitions are:
+
+| Current | Target | Condition |
+|---|---|---|
+| REQUESTED | AWAITING_APPROVAL | Policy requires approval |
+| REQUESTED | AUTHORIZED | Policy explicitly permits no approval |
+| AWAITING_APPROVAL | AUTHORIZED | Valid approval granted |
+| AWAITING_APPROVAL | FAILED | Approval rejected or invalidated |
+| AUTHORIZED | EXECUTING | Dispatch-intent transaction commits |
+| AUTHORIZED | FAILED | Pre-dispatch validation fails |
+| EXECUTING | SUCCEEDED | Provider success and read-back verification |
+| EXECUTING | FAILED | Definitive provider failure with no applied effect |
+| EXECUTING | PARTIALLY_SUCCEEDED | Some effects confirmed, others not |
+| EXECUTING | UNVERIFIED | Timeout or ambiguous provider outcome |
+| UNVERIFIED | RECONCILING | Reconciliation starts |
+| RECONCILING | SUCCEEDED | Remote state confirms intended result |
+| RECONCILING | FAILED | Remote state confirms no effect and operation is closed |
+| RECONCILING | PARTIALLY_SUCCEEDED | Partial remote effect confirmed |
+| RECONCILING | UNVERIFIED | Outcome remains ambiguous |
+
+## H8. Read-back verification
+
+After a provider response:
+
+1. Store the provider response and resource identifier.
+2. Fetch the remote resource using the appropriate read API.
+3. Compare the observed resource with the approved desired state.
+4. Record the observed provider version, timestamp, or ETag if available.
+5. Mark `SUCCEEDED` only if the required state is confirmed.
+6. Otherwise mark `PARTIALLY_SUCCEEDED` or `UNVERIFIED`.
+
+If another actor changes the resource between the write and read-back:
+
+- Record the concurrent change.
+- Do not overwrite it automatically.
+- Reconcile against the latest provider state.
+- Require a new proposal and approval if a new write is needed.
+
+**Acceptance tests**
+
+- AT-APR-01: An approval cannot be reused for a different payload.
+- AT-APR-02: Concurrent dispatch attempts cannot consume the same approval for two operations.
+- AT-APR-03: A crash after dispatch-intent commit cannot create a second operation.
+- AT-APR-04: An ambiguous timeout produces `UNVERIFIED`, not an automatic retry.
+- AT-APR-05: A provider-side concurrent change is detected by read-back reconciliation.
 
 ---
 
-# L. Proof of concept scope and acceptance tests
+# I. Historical Reconstruction Algorithm
 
-## L1. Smallest useful vertical slice
+## I1. Two different historical questions
 
-The smallest useful POC should demonstrate one complete, evidence-backed task lifecycle with durable events and one controlled external operation.
+The system must distinguish:
 
-### POC workflow
+**Question 1 — What did the system know at recorded time T?**
 
-1. Create one project.
-2. Create one milestone and two tasks.
-3. Add a dependency between the tasks.
-4. Create a versioned acceptance policy and mandatory criterion.
-5. Capture one evidence artifact and observation.
-6. Create a claim revision linked to that observation.
-7. Evaluate the mandatory criterion.
-8. Attempt task completion without passing evidence and confirm rejection.
-9. Submit a valid completion proposal.
-10. Apply the task transition through the domain service.
-11. Verify aggregate version, event, audit record, and outbox record committed atomically.
-12. Simulate duplicate event delivery and confirm inbox deduplication.
-13. Create a protected external-operation request in a test environment.
-14. Require a separate approval.
-15. Simulate a provider timeout after possible success.
-16. Reconcile provider state before retrying.
-17. Produce a report showing the task state, evidence, evaluation, and event history.
+This uses only information recorded by T.
 
-This is a vertical slice because it validates the complete chain from project data to evidence, state transition, event, approval, external operation, and report.
+**Question 2 — What does the system now believe was true at valid time V?**
 
-## L2. POC boundaries
+This may include facts recorded after V that assert they applied to V.
 
-Included:
+These are not equivalent.
 
-- one project;
-- one user or test identity, subject to the identity approach;
-- one task and milestone workflow;
-- one dependency type initially, followed by all four dependency types in the scheduling test;
-- one evidence source type;
-- one acceptance criterion;
-- one approval workflow;
-- one GitHub test operation if DEC-04 authorizes it;
-- one report.
+## I2. Required temporal fields
 
-Excluded from the initial POC:
+Every domain event includes:
 
-- production multi-tenant deployment;
-- resource leveling;
-- advanced portfolio management;
-- multiple AI-agent collaboration at scale;
-- full enterprise role hierarchy;
-- production availability commitments;
-- unrestricted GitHub write operations;
-- automated production deployment;
-- advanced generalized multi-calendar scheduling optimization.
+```text
+valid_time
+recorded_time
+recorded_position
+aggregate_version
+event_index
+```
 
-## L3. Acceptance test catalogue
+Where applicable, facts also include:
 
-All tests below are proposed. None has been executed.
+```text
+valid_from
+valid_to
+supersedes_fact_id
+correction_reason
+```
 
-### AT-01 — Project planning and persistence
+- `valid_time` describes when the fact applies in the project domain.
+- `recorded_time` describes when the system recorded it.
+- `recorded_position` gives deterministic committed event ordering.
+- `aggregate_version` orders aggregate transitions.
+- `event_index` orders multiple events within one transition.
 
-**Given:** A new project request.  
-**When:** The domain service creates a project, objective, deliverable, and tasks.  
-**Then:**
+## I3. Event ordering
 
-- all records persist;
-- project relationships are valid;
-- aggregate versions begin at the specified initial version;
-- project isolation is enforced;
-- a report can retrieve the records.
+For one aggregate:
 
-**Pass condition:** All persisted records and relationships are independently read back and validated.
+```text
+aggregate_version ASC,
+event_index ASC
+```
 
-### AT-02 — Evidence-backed task completion
+For global replay:
 
-**Given:** A task with at least one mandatory criterion.  
-**When:** A completion command is submitted without passing evidence.  
-**Then:** The command is rejected and the task remains in its previous state.
+```text
+recorded_position ASC
+```
 
-**When:** A valid observation is linked to a claim revision and the criterion receives a valid PASS evaluation.  
-**Then:** The task may enter IN_REVIEW and then DONE only after all policy requirements pass.
+The system must not sort aggregate state transitions by `valid_time`.
 
-**Pass condition:** The database state, event history, evidence references, and evaluation history all agree.
+A late-arriving fact may have an earlier valid time but a later recorded position.
 
-### AT-03 — Milestone completion policy
+## I4. Reconstruction algorithm
 
-**Given:** A milestone with required and optional child tasks.  
-**When:** A required child remains incomplete.  
-**Then:** The milestone cannot become DONE.
+To reconstruct a project's recorded state at cutoff `T`:
 
-**When:** All mandatory criteria and required children pass.  
-**Then:** Completion is allowed subject to required review.
+1. Identify the latest consistent snapshot whose recorded position is not later than the cutoff.
+2. Verify the snapshot's schema version and hash.
+3. Load all domain events after the snapshot position and up to the requested cutoff position/time.
+4. Sort by recorded position.
+5. Validate each event schema.
+6. Validate aggregate version continuity.
+7. Validate event index ordering within each aggregate transition.
+8. Apply each event using its versioned reducer.
+9. Preserve corrections and supersession links.
+10. Produce the reconstructed state and its evidence/provenance references.
+11. Record the reconstruction algorithm version and input cutoff.
 
-**Pass condition:** Optional tasks are treated according to policy, and an empty child list does not imply completion.
+If a snapshot is invalid, replay from an earlier valid snapshot or from the beginning of retained history.
 
-### AT-04 — Generalized dependency calculation
+A snapshot is an optimization, not an authoritative replacement for the event log.
 
-Test all four relationships using the numerical examples in section F2.
+## I5. Valid-time reconstruction
 
-**Pass condition:**
+To answer:
 
-- calculated earliest constraints match expected values;
-- negative and positive lag behave correctly;
-- multiple predecessors are all enforced;
-- missing duration produces INCOMPLETE;
-- a structurally cyclic but temporally feasible test case is not incorrectly labeled infeasible;
-- a contradictory constraint set is correctly identified as infeasible.
+"What did the system know at recorded time T about what was true at valid time V?"
 
-### AT-05 — Evidence-based reporting
+The system must:
 
-**Given:** A report snapshot containing supported, contradicted, and unknown claims.  
-**When:** A report is generated.  
-**Then:** Each factual statement references the appropriate claim revision, observation, evaluation, or event.
+1. Restrict facts to those recorded at or before T.
+2. Reconstruct the applicable fact history using recorded event order.
+3. Apply corrections and supersession relationships known by T.
+4. Select the fact or facts whose valid interval includes V.
+5. Preserve conflicting facts if the evidence does not justify choosing one.
+6. Return the evidence and correction history supporting the result.
 
-**Pass condition:** Unsupported statements are labeled UNKNOWN, PROPOSED, or otherwise correctly classified.
+The system must not use a correction recorded after T when answering what it knew at T.
 
-### AT-06 — Risk and issue management
+## I6. Late-arriving facts and corrections
 
-**Given:** A risk and an active blocking issue.  
-**When:** The issue changes state and a mitigation is proposed.  
-**Then:** The risk/issue history and responsible actor are preserved.
+Suppose a user reports on 10 December that a task was actually completed on 7 December.
 
-**Pass condition:** Risk and issue state changes are auditable and do not silently erase prior assessments.
+The system records:
 
-### AT-07 — Decision tracking
+```text
+valid_time   = 7 December
+recorded_time = 10 December
+```
 
-**Given:** An unresolved owner decision.  
-**When:** An agent proposes an option.  
-**Then:** The decision remains proposed or pending until an authorized owner decides.
+The fact does not appear in a reconstruction of system knowledge on 8 December.
 
-**Pass condition:** An agent cannot approve an owner-reserved decision.
+It may appear in a reconstruction of current knowledge about 7 December.
 
-### AT-08 — External operation reconciliation
+A correction must create a new event or fact revision. It must not overwrite the original event.
 
-**Given:** An authorized test operation.  
-**When:** The provider performs the operation but the response is lost.  
-**Then:** The local state becomes UNVERIFIED.
+## I7. Worked example
 
-**When:** Reconciliation finds the intended provider state.  
-**Then:** The operation becomes SUCCEEDED without a duplicate write.
+Assume:
 
-**Pass condition:** No blind retry occurs after an ambiguous timeout.
+| Event | Valid time | Recorded time | Meaning |
+|---|---|---|---|
+| E1 | 1 Dec | 1 Dec | Task entered `IN_PROGRESS` |
+| E2 | 5 Dec | 5 Dec | Task entered `IN_REVIEW` |
+| E3 | 7 Dec | 10 Dec | User reports task was actually completed on 7 Dec |
+| E4 | 9 Dec | 11 Dec | Reviewer rejects the completion evidence |
 
-### AT-09 — Atomic state/event/outbox behavior
+### Question A
 
-Inject a failure after the aggregate update but before event/outbox insertion.
+What did the system know on 8 December about the task?
 
-**Pass condition:** The entire transaction rolls back. No partial state mutation remains.
+Replay only events recorded by 8 December:
 
-Also test a process termination after commit but before response.
+```text
+E1
+E2
+```
 
-**Pass condition:** Retrying with the same command ID returns the original committed result without duplicate state mutation.
+Result:
 
-### AT-10 — Agent contract validation
+```text
+Task = IN_REVIEW
+```
 
-Submit:
+E3 is excluded because it was not recorded until 10 December.
 
-- valid input;
-- missing required field;
-- unknown field;
-- invalid enum;
-- wrong project ID;
-- malformed output.
+### Question B
 
-**Pass condition:** Invalid payloads are rejected before domain mutation.
+What does the system currently know about 7 December?
 
-### AT-11 — Health calculation
+Replay through 11 December:
 
-**Given:** No approved baseline.  
-**When:** The health engine evaluates schedule health.  
-**Then:** It returns UNKNOWN.
+```text
+E1
+E2
+E3
+E4
+```
 
-**Given:** A valid baseline and current forecast.  
-**When:** A versioned health ruleset evaluates the snapshot.  
-**Then:** It returns the state justified by the rules and records the explanation.
+The user reported completion effective 7 December, but the reviewer rejected the evidence on 11 December.
 
-**Pass condition:** Absence of warnings alone never produces ON_TRACK.
+The system must preserve both facts:
 
-### AT-12 — Approval binding and execution-time authorization
+- The completion was asserted as valid from 7 December.
+- The evidence was subsequently rejected.
 
-Test:
+The system must not silently rewrite history to say the task was conclusively completed on 7 December.
 
-- changed payload after approval;
-- expired approval;
-- revoked approval;
-- consumed approval replay;
-- requester attempting self-approval;
-- permission revoked after approval;
-- changed target resource.
+The correct current evaluation depends on the completion policy and the evidence evaluation.
 
-**Pass condition:** Every invalid case is denied before external execution.
+## I8. Historical reports
 
-### AT-13 — Referential integrity and project isolation
+Every historical report must state:
 
-Attempt:
+```text
+valid_time_cutoff
+recorded_time_cutoff
+recorded_position_cutoff
+snapshot_id
+reconstruction_algorithm_version
+ruleset_versions
+evidence_cutoff
+```
 
-- task-to-milestone link across projects;
-- claim link to nonexistent task;
-- evaluation link to wrong project;
-- duplicate unique key;
-- invalid state enum;
-- deletion of evidence referenced by a claim.
+A report that omits its knowledge cutoff must not be presented as a faithful historical reconstruction.
 
-**Pass condition:** Database constraints or domain transaction reject invalid relationships; history remains intact.
+**Acceptance tests**
 
-### AT-14 — Duplicate agent execution and worker recovery
-
-Simulate:
-
-- duplicate queue delivery;
-- worker crash with lease;
-- expired lease recovery;
-- duplicate execution key;
-- late output after a newer aggregate version.
-
-**Pass condition:** No duplicate domain mutation; stale output is retained only as diagnostic data.
-
-### AT-15 — Historical reconstruction
-
-Create a fact with valid time earlier than recorded time.
-
-**Pass condition:** The system can produce both:
-
-- current reconstructed belief about the earlier valid time;
-- what the system knew at that earlier recorded time.
-
-The two queries must differ as expected.
-
-### AT-16 — Evidence immutability
-
-Attempt to update or delete an artifact or observation through normal application credentials.
-
-**Pass condition:** Mutation is denied. A correction produces a new record linked by supersession.
-
-### AT-17 — Authorization boundary testing
-
-Attempt unauthorized reads and writes through:
-
-- API;
-- domain service;
-- agent proposal;
-- evidence endpoint;
-- report generation;
-- external executor.
-
-**Pass condition:** Every boundary independently enforces project scope and permission.
-
-### AT-18 — Retention and deletion lifecycle
-
-Test archive, controlled purge eligibility, audit retention, object retention, and personal-data deletion policy.
-
-**Pass condition:** No ordinary delete silently cascades through evidence or audit history. Purge follows an explicit authorized retention workflow.
-
-### AT-19 — Concurrent external change
-
-Change a provider resource independently after local approval but before execution.
-
-**Pass condition:** The executor detects version/state mismatch and refuses an unsafe overwrite or requests fresh authorization.
-
-## L4. POC measurable exit criteria
-
-The POC is acceptable only if:
-
-1. All applicable POC acceptance tests pass in a recorded test run.
-2. No task can reach DONE without passing mandatory criteria.
-3. A domain state change and its event/outbox record are atomic.
-4. Duplicate event delivery does not duplicate consumer effects.
-5. Stale aggregate versions are rejected.
-6. All four dependency types produce correct results for the defined test cases.
-7. Missing duration produces an explicit incomplete result.
-8. Approval payload tampering and replay are rejected.
-9. Ambiguous external timeout is reconciled before retry.
-10. Every report claim has traceable provenance or is explicitly classified as uncertain.
-11. No agent has direct protected database-write access.
-12. No critical security defect remains unresolved in the POC scope.
-
-A green build or successful workflow run alone does not satisfy these criteria.
+- AT-HIS-01: Reconstruct a state from a snapshot plus subsequent events and compare it with a full replay.
+- AT-HIS-02: Verify that a late-arriving fact does not appear in an earlier recorded-time reconstruction.
+- AT-HIS-03: Verify that a correction creates a new historical fact and does not overwrite the original.
+- AT-HIS-04: Verify deterministic replay when several events share an aggregate version.
 
 ---
 
-# M. Implementation-readiness assessment
+# J. Updated Implementation-Readiness Assessment
 
-## M1. Classification definitions
+Design completeness and implementation readiness are different assessments.
 
-| Classification | Meaning |
-|---|---|
-| READY FOR POC | Sufficiently specified to build a bounded experimental slice without committing to unresolved production decisions. |
-| READY FOR IMPLEMENTATION | Sufficiently specified for implementation, with no material technical blocker or unresolved owner choice for that component. |
-| BLOCKED BY OWNER DECISION | The technical direction depends on an unresolved owner decision. |
-| BLOCKED BY TECHNICAL DESIGN | Required behavior or correctness remains insufficiently specified. |
-| DEFERRED | Intentionally outside the initial implementation scope. |
-
-No component is classified as READY FOR IMPLEMENTATION merely because its design is detailed.
-
-## M2. Component readiness
+This correction improves design precision. It does not demonstrate that the implementation is ready or that any component works.
 
 | Component | Classification | Reason |
 |---|---|---|
-| Core project/task domain model | READY FOR POC | Logical model and transition rules are defined; final storage binding remains conditional |
-| Evidence registry vertical slice | READY FOR POC | Artifact, observation, claim, revision, link, and evaluation contracts are defined |
-| Atomic domain event/outbox flow | READY FOR POC | Transaction boundary and recovery rules are explicit |
-| Task completion enforcement | READY FOR POC | Completion invariant and test cases are defined |
-| Basic dependency engine | READY FOR POC | Four dependency equations and numerical tests are defined |
-| Production generalized scheduling solver | BLOCKED BY TECHNICAL DESIGN | Multi-calendar generalized constraint solver selection and validation remain open |
-| Approval engine core | READY FOR POC | Payload binding and execution-time checks are specified |
-| Production identity and role model | BLOCKED BY OWNER DECISION | DEC-03 remains unresolved |
-| GitHub read adapter | BLOCKED BY OWNER DECISION | Scope and operating model depend on DEC-04 and DEC-02 |
-| GitHub write executor | BLOCKED BY OWNER DECISION | Write permissions and approval policy remain unresolved under DEC-04 |
-| External-operation reconciliation core | READY FOR POC | Durable operation protocol is defined; provider-specific implementation still requires API verification |
-| Agent contract validation | READY FOR POC | Versioned input/output schemas and validation requirements are defined |
-| Production agent orchestration | BLOCKED BY OWNER DECISION | Hosting, AI provider, automation scope, and service levels remain unresolved |
-| Report snapshot and traceability | READY FOR POC | Snapshot and report-item provenance model is defined |
-| Production retention/deletion policy | BLOCKED BY OWNER DECISION | Privacy, retention, and erasure policy depend on DEC-03 |
-| Production backup/recovery | BLOCKED BY OWNER DECISION | Hosting, RPO/RTO, and operational service levels depend on DEC-02 and DEC-05 |
-| Production observability and alerting | BLOCKED BY OWNER DECISION | Service-level objectives and operating model remain unresolved |
-| Resource leveling | DEFERRED | Not required to validate the core vertical slice |
-| Portfolio-level multi-project scheduling | DEFERRED | Requires explicit product scope and scheduling model |
-| Advanced agent collaboration | DEFERRED | Not needed to validate proposal-only agent boundaries |
-| Enterprise multi-tenant controls | BLOCKED BY OWNER DECISION | User/tenant model depends on DEC-03 |
+| Aggregate event versioning | READY FOR POC | Exact version/event-index rule and transaction boundary defined |
+| Transactional outbox/inbox | READY FOR POC | Duplicate delivery and deduplication semantics defined |
+| Project composite foreign keys | READY FOR IMPLEMENTATION | Concrete constraints and relationship rules defined; schema still needs migration design |
+| Project-to-baseline relationship | READY FOR IMPLEMENTATION | Same-project composite FK defined |
+| Evidence/claim model | READY FOR IMPLEMENTATION | Existing v0.2 model can use the corrected project-scoped constraints and immutable history |
+| Health assessment persistence | READY FOR IMPLEMENTATION | Immutable snapshot and override history defined |
+| Restricted scheduling POC | READY FOR POC | Single-calendar restrictions and solver behavior defined |
+| Production multi-calendar scheduling | BLOCKED BY TECHNICAL DESIGN | Solver performance, calendar edge cases, and infeasibility explanation need a deeper implementation design |
+| Agent schema validation | READY FOR POC | Strict versioned contracts and cross-field checks defined |
+| Agent authorization | READY FOR IMPLEMENTATION | Permission boundary and rejection rules defined; implementation must enforce them |
+| Worker fencing | READY FOR POC | Monotonic fencing and conditional writes defined |
+| External-operation approval protocol | READY FOR POC | Approval consumption and durable dispatch intent defined |
+| GitHub write integration | BLOCKED BY OWNER DECISION | DEC-04 determines initial permissions and approval policy |
+| Production credential hosting | BLOCKED BY OWNER DECISION | DEC-02 determines hosting and secret-management environment |
+| User membership and roles | BLOCKED BY OWNER DECISION | DEC-03 determines single/multi-user and role model |
+| ChatGPT/standalone interface | BLOCKED BY OWNER DECISION | DEC-01 |
+| Background monitoring and service levels | BLOCKED BY OWNER DECISION | DEC-05 |
+| Historical event reconstruction | READY FOR POC | Deterministic recorded ordering and bitemporal query model defined |
+| Production global event ordering | BLOCKED BY TECHNICAL DESIGN | Global position serialization and throughput must be benchmarked |
+| Retention and deletion implementation | BLOCKED BY OWNER DECISION | Retention and privacy requirements are part of DEC-03 |
+| Resource leveling | DEFERRED | Not necessary for the first useful POC |
+| Advanced multi-project scheduling | DEFERRED | Depends on later product scope and scheduling requirements |
 
-## M3. Remaining technical design risks
+## J1. Smallest useful vertical-slice POC
 
-The following must be closed before production architecture approval:
+The POC should validate the highest-risk guarantees in one end-to-end workflow.
 
-1. Select and prove the generalized temporal constraint solver.
-2. Define exact database transaction isolation and migration behavior for the selected database.
-3. Define exactly-one typed subject-link enforcement for claim and evaluation relationships.
-4. Define provider-specific GitHub operation semantics and read-back behavior for every permitted operation.
-5. Define object-storage immutability and retention implementation.
-6. Define schema evolution and backward compatibility for agent and event contracts.
-7. Define the complete role/permission matrix after DEC-03 and DEC-04.
-8. Define the legal and operational deletion model.
-9. Validate backup restoration across database, object storage, event history, and external-resource state.
-10. Establish performance limits and load-test thresholds after DEC-05.
+**Scenario: Create a task, evaluate evidence, schedule it, and safely authorize one external operation.**
 
-These are not hidden by the existence of this architecture document.
+Scope:
 
----
+1. Create one project.
+2. Create two tasks.
+3. Create one dependency between them.
+4. Create an acceptance criterion.
+5. Record an evidence artifact and observation.
+6. Create a claim revision and link the observation.
+7. Evaluate the acceptance criterion.
+8. Attempt a task completion transition.
+9. Record the state change and multiple domain events in one transaction.
+10. Publish events through the outbox.
+11. Process them through an idempotent inbox.
+12. Run the restricted single-calendar scheduling solver.
+13. Create a simulated external operation.
+14. Request and approve the operation.
+15. Consume the approval and create a durable dispatch intent atomically.
+16. Simulate an ambiguous timeout.
+17. Reconcile the operation without issuing a duplicate write.
+18. Reconstruct the historical task state before and after a late-arriving evidence fact.
 
-# N. Exactly five unresolved owner decisions
+The first POC should use a simulated provider adapter unless DEC-04 explicitly authorizes real GitHub write integration.
 
-The following five decisions remain unchanged from Charter v0.1. No answer is assumed or approved by this document.
+## J2. Measurable POC acceptance criteria
 
-## DEC-01 Product Interface and Operating Model
+| Test ID | Acceptance criterion | Required evidence |
+|---|---|---|
+| POC-01 | Aggregate version increments once per transition, even when three events are emitted | Database rows showing one aggregate version and event indexes 1–3 |
+| POC-02 | State mutation and events are atomic | Forced failure proves neither state nor events commit partially |
+| POC-03 | Duplicate event delivery produces one consumer effect | Inbox uniqueness and consumer result |
+| POC-04 | Cross-project task dependency is rejected by the database | Failed insert with FK violation |
+| POC-05 | Cross-project baseline assignment is rejected | Failed update with FK violation |
+| POC-06 | Health assessment can be reproduced from its snapshot | Reproduction output and matching hash/result |
+| POC-07 | Both feasible cycles are accepted and both infeasible cycles are rejected | Solver inputs and outputs |
+| POC-08 | Missing duration is reported as incomplete | Solver result identifying affected tasks |
+| POC-09 | Invalid, unauthorized, and stale proposals are rejected | Validation and authorization records |
+| POC-10 | Stale worker cannot commit after a newer fencing token is issued | Worker A rejected after Worker B acquisition |
+| POC-11 | Approval cannot authorize a different payload or operation | Rejected reuse attempt |
+| POC-12 | Ambiguous external timeout does not trigger an automatic duplicate write | Operation history and reconciliation result |
+| POC-13 | Late-arriving fact is excluded from an earlier knowledge-time query | Two historical reconstruction outputs |
+| POC-14 | Full replay and snapshot-plus-replay produce identical state | Deterministic comparison result |
 
-**Question:** Will the product operate as a ChatGPT plugin/custom app, a standalone application, or both?
-
-Conditional architecture:
-
-- ChatGPT-only: interface and session integration are platform-dependent.
-- Standalone: independent authentication, application hosting, and user experience are required.
-- Both: shared domain services and authorization contracts must serve multiple interfaces.
-
-**Status:** UNKNOWN — NOT APPROVED.
-
-## DEC-02 Technology Stack and Hosting Environment
-
-**Question:** Which backend, database, queue, AI provider, object storage, and hosting/deployment environment will be used?
-
-Conditional architecture:
-
-- The chosen database must support atomic transactions, constraints, and optimistic concurrency or demonstrate equivalent guarantees.
-- The queue must support durable delivery or a recoverable outbox-polling design.
-- Object storage must support integrity verification and retention controls.
-- AI provider integration must support bounded execution, timeouts, and output validation.
-
-**Status:** UNKNOWN — NOT APPROVED.
-
-## DEC-03 User Model, Roles, and Data Governance
-
-**Question:** Is the initial product single-user or multi-user, and what are the required roles, access rules, privacy, retention, backup, and data-isolation requirements?
-
-Conditional architecture:
-
-- Single-user: project ownership remains explicit; authorization boundaries are still enforced.
-- Multi-user: memberships, role-based authorization, separation of duties, and project isolation are required.
-- Multi-tenant: tenant scope must be added to project-scoped relationships and authorization checks.
-- Retention, deletion, export, and personal-data erasure must follow the approved governance policy.
-
-**Status:** UNKNOWN — NOT APPROVED.
-
-## DEC-04 GitHub Integration Permissions and Approval Policy
-
-**Question:** Will the initial release be read-only or permit authorized GitHub writes, and which operations require human approval?
-
-Conditional architecture:
-
-- Read-only: provider adapter can retrieve repository and project data without write execution.
-- Authorized writes: external operation records, approval binding, execution-time authorization, reconciliation, and read-back are mandatory.
-- Protected operations: approval policy must specify requester/approver separation and permitted targets.
-- No GitHub write capability is assumed to be authorized by this document.
-
-**Status:** UNKNOWN — NOT APPROVED.
-
-## DEC-05 Automation Scope and Operational Service Levels
-
-**Question:** What background monitoring, autonomy, concurrent project capacity, performance, availability, recovery, monitoring, and incident-response requirements are expected?
-
-Conditional architecture:
-
-- Manual/on-demand operation: background worker scope can remain limited.
-- Scheduled monitoring: durable scheduling, missed-run recovery, and duplicate-run protection are required.
-- Continuous automation: stronger observability, escalation, rate limiting, and operational recovery are required.
-- Production service levels: RPO, RTO, latency, availability, and incident-response objectives must be approved.
-
-**Status:** UNKNOWN — NOT APPROVED.
+No test is considered passed until executed against an implementation and its evidence is retained.
 
 ---
 
-# Final architecture assessment
+# K. Remaining Unresolved Technical Risks
 
-## Overall verdict
+The following issues remain open even after this correction.
 
-**Corrected Technical Architecture v0.2: DESIGN COMPLETE FOR REVIEW — NOT APPROVED.**
+## K1. Database-specific event ordering
 
-The design now provides explicit corrections for the five critical findings and eleven high findings, and incorporates the relevant medium-severity correctness and security recommendations.
+The global `recorded_position` approach is precise but may serialize writes through a single event-clock row.
 
-The design establishes:
+Before production, benchmark:
 
-- relational integrity and project-scoped references;
-- distinct evidence, observation, claim, revision, link, and evaluation entities;
-- explicit lifecycle and health state machines;
-- evidence-based task and milestone completion;
-- atomic aggregate/event/outbox transactions;
-- consumer deduplication and recovery;
-- bitemporal historical reconstruction;
-- four dependency types and calendar-aware scheduling semantics;
-- versioned machine-readable agent contracts;
-- proposal-only agent permissions;
-- payload-bound approvals and execution-time authorization;
-- durable external operations and ambiguous-timeout reconciliation;
-- security boundaries, threat controls, and operational recovery;
-- Charter-to-architecture traceability;
-- a measurable vertical-slice POC.
+- Concurrent project updates.
+- Event insertion throughput.
+- Lock wait time.
+- Outbox throughput.
+- Historical replay performance.
 
-## What this document does not establish
+A replacement must preserve deterministic committed ordering.
 
-It does not establish that:
+## K2. Calendar solver complexity
 
-- the architecture has been approved;
-- a technology stack has been selected;
-- the schema has been implemented;
-- the state machines have been coded;
-- the scheduling engine exists;
-- any GitHub integration has been executed;
-- any test has passed;
-- production readiness has been achieved.
+A general calendar-aware solver can become expensive with:
 
-## Recommended next gate
+- Large task graphs.
+- Multiple time zones.
+- Many calendar exceptions.
+- Generalized dependencies.
+- Tight scheduling windows.
+- Resource constraints.
 
-The next step should be a formal owner review of v0.2, followed by resolution of the five owner decisions that materially affect the implementation foundation.
+The production design needs performance targets and solver benchmarks before approval.
 
-After that, authorize only the bounded vertical-slice POC and require recorded evidence for every acceptance test.
+## K3. External provider ambiguity
 
-**Final status: PROPOSED — NOT APPROVED — NOT IMPLEMENTED — TESTS NOT RUN.**
+A provider timeout may leave the system unable to prove whether a write happened.
+
+The safe default is `UNVERIFIED`, followed by reconciliation.
+
+Some provider operations may not expose enough information to determine the outcome immediately. These operations may require manual resolution.
+
+## K4. Fencing cannot cancel a dispatched remote request
+
+Fencing prevents stale local writes and prevents workers from independently initiating new writes.
+
+It cannot revoke a remote request that was already sent and accepted by a provider.
+
+The operation protocol must therefore reconcile any request that may have crossed the external boundary.
+
+## K5. Historical truth depends on evidence retention
+
+Bitemporal reconstruction is only as complete as the preserved events, source observations, rulesets, and snapshots.
+
+If a source is deleted or becomes inaccessible, the system must preserve the observation and provenance it originally recorded, subject to applicable retention rules.
+
+## K6. JSON Schema is not authorization
+
+A proposal may be structurally valid but still be:
+
+- Unauthorized.
+- Stale.
+- Cross-project.
+- Inconsistent with current state.
+- Unsupported by policy.
+- Based on invalid evidence.
+
+All these conditions require runtime validation beyond schema validation.
+
+## K7. Audit immutability needs operational controls
+
+Append-only application logic is not sufficient if administrators can alter the database directly.
+
+Production protection requires:
+
+- Restricted database roles.
+- Separate audit-writer permissions.
+- Backups and integrity checks.
+- Controlled administrative access.
+- Potential external audit anchoring if the threat model requires stronger tamper evidence.
+
+## K8. Migration safety
+
+The architecture still needs a migration plan for:
+
+- Introducing composite unique constraints.
+- Replacing existing unconstrained references.
+- Backfilling project IDs.
+- Detecting cross-project data contamination.
+- Creating event indexes and positions.
+- Migrating old event formats.
+- Verifying historical replay after migration.
+
+No migration should be applied until existing data has been audited.
+
+---
+
+# L. Final Consistency Audit
+
+The following consistency rules are mandatory across the architecture.
+
+| Area | Consistency rule |
+|---|---|
+| Aggregate versioning | One version increment per transition; multiple events ordered by event index |
+| Event uniqueness | Unique `(project_id, aggregate_type, aggregate_id, aggregate_version, event_index)` |
+| Project isolation | All core project-scoped relationships use composite project foreign keys |
+| Baselines | A project can reference only its own baseline |
+| Health | Assessments and overrides are append-only historical records |
+| Scheduling | Cycles are evaluated by temporal feasibility, not rejected solely by graph topology |
+| Calendars | Task duration and dependency lag each have explicit calendar semantics |
+| Agents | Agents propose; domain services validate and apply |
+| Worker safety | Every worker write checks the current fencing token |
+| External writes | Only the controlled dispatcher holds provider credentials |
+| Approval | Approval is consumed with durable dispatch-intent creation |
+| Retries | Ambiguous remote outcomes are reconciled before another write |
+| Historical replay | Recorded order governs knowledge history; valid time governs when facts apply |
+| Snapshots | Snapshots accelerate replay but do not replace the event history |
+| Evidence | New evidence and corrections create new records; prior evidence is not silently rewritten |
+
+## L1. Remaining blockers
+
+The following remain technical blockers to production implementation:
+
+1. Production calendar-aware solver benchmarking and formal performance envelope.
+2. Database-specific global event ordering implementation and throughput validation.
+3. Migration and backfill strategy against actual persisted data.
+4. Provider-specific reconciliation behavior for each permitted external write operation.
+5. Operational audit protection and backup/restore verification.
+
+The following remain owner-decision blockers:
+
+- Product interface and operating model.
+- Technology stack and hosting environment.
+- User model and data governance.
+- GitHub integration permissions and approval policy.
+- Automation scope and operational service levels.
+
+## L2. Final verdict
+
+**Design correction status:** The nine requested defect areas now have explicit proposed designs and acceptance tests.
+
+**Design completeness:** Improved, but not fully production-complete. The remaining technical blockers above are material.
+
+**POC readiness:** CONDITIONAL — a restricted vertical slice can be built without making production claims.
+
+**Production implementation readiness:** NOT READY.
+
+**Architecture approval:** NOT APPROVED.
+
+No implementation or test execution is claimed.
+
+---
+
+# M. Defect Resolution Acceptance Register
+
+| Correction | Minimum evidence required before calling it verified |
+|---|---|
+| COR-01 Event version consistency | Database constraint tests and concurrent transition tests |
+| COR-02 Cross-project referential integrity | Automated negative FK tests for every project-scoped relationship |
+| COR-03 Baseline isolation | Database test proving cross-project baseline assignment fails |
+| COR-04 Health persistence | Snapshot reproduction and historical override tests |
+| COR-05 Scheduling | Solver tests for all dependency types, cyclic examples, calendar edge cases, and missing durations |
+| COR-06 Agent contracts | Schema conformance, cross-field, authorization, and stale-version tests |
+| COR-07 Worker fencing | Concurrent worker and late-result tests |
+| COR-08 Approval/execution | Concurrent approval consumption, crash recovery, timeout, and reconciliation tests |
+| COR-09 Historical reconstruction | Snapshot replay, late fact, correction, and knowledge-time tests |
+| COR-10 External idempotency boundaries | Provider-specific integration tests and duplicate-write prevention tests |
+
+A design statement, schema document, or successful unit test alone does not establish that the corresponding production guarantee has been achieved.
+
+---
+
+# N. Exactly Five Unresolved Owner Decisions
+
+These decisions remain unchanged from Charter v0.1. No answer is assumed or selected.
+
+### DEC-01 Product Interface and Operating Model
+
+Determine whether the product will operate through ChatGPT, a standalone application, or both.
+
+Conditional architecture:
+
+- ChatGPT-only: interface and session orchestration are provided through the ChatGPT integration model.
+- Standalone: the system requires its own authenticated application interface.
+- Both: shared domain services and authorization must support multiple clients.
+
+### DEC-02 Technology Stack and Hosting Environment
+
+Determine the backend, database, queue, AI provider, hosting, and deployment environment.
+
+Conditional architecture:
+
+- A relational database with composite FK and transactional guarantees is required.
+- The reference SQL in this correction uses PostgreSQL-style notation.
+- The event clock, lease acquisition, queue, and solver must be mapped to the selected infrastructure.
+- No specific technology is approved by this document.
+
+### DEC-03 User Model, Roles, and Data Governance
+
+Determine whether the initial product is single-user or multi-user and define roles, privacy, retention, recovery, and isolation requirements.
+
+Conditional architecture:
+
+- Single-user: membership and authorization may be simpler, but project isolation remains mandatory.
+- Multi-user: membership, role, actor identity, and authorization checks are required at every domain and integration boundary.
+- Retention and purge policies must be finalized before production data is stored.
+
+### DEC-04 GitHub Integration Permissions and Approval Policy
+
+Determine whether GitHub integration is initially read-only or includes authorized writes, and which operations require human approval.
+
+Conditional architecture:
+
+- Read-only: provider write dispatch remains disabled.
+- Authorized writes: only approved operation types may pass through the controlled dispatcher.
+- Protected writes require exact payload-bound approvals and execution-time revalidation.
+- The POC can use a simulated provider until real write authorization is decided.
+
+### DEC-05 Automation Scope and Operational Service Levels
+
+Determine background monitoring, autonomy, concurrent project support, performance, availability, recovery, monitoring, and incident-response expectations.
+
+Conditional architecture:
+
+- Manual execution: jobs run only when requested.
+- Background execution: requires durable scheduling, worker supervision, leases, fencing, monitoring, and recovery.
+- Higher availability requirements require deployment and recovery designs appropriate to the approved service levels.
+
+---
+
+# Final Architecture Position
+
+This correction establishes a coherent technical direction for the nine identified defect areas.
+
+It does not establish that the system has been implemented, that the design has passed tests, or that production readiness has been achieved.
+
+The next valid engineering gate is a constrained POC implementing the event transaction, project isolation, health snapshot, restricted temporal solver, strict agent validation, worker fencing, and simulated approval-controlled external operation.
+
+Only observable implementation evidence from that POC can justify changing the readiness assessment.
