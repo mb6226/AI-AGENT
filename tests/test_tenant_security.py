@@ -128,6 +128,29 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
         )
         assert changed.rowcount == 0
 
+    # Revoking the explicit Project Membership also removes access immediately,
+    # even while the user's Tenant Administrator membership remains active.
+    with psycopg.connect(admin_dsn) as conn:
+        conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
+        try:
+            conn.execute(
+                """UPDATE pm.project_members
+                      SET status='REVOKED',revoked_at=clock_timestamp(),revoked_by=%s,
+                          updated_by=%s,updated_at=clock_timestamp()
+                    WHERE project_id=%s AND user_id=%s""",
+                (owner_id, owner_id, viewable, outsider_id),
+            )
+            conn.execute(
+                """INSERT INTO pm.tenant_audit_events
+                     (tenant_id,actor_user_id,subject_user_id,event_type,details)
+                   VALUES(%s,%s,%s,'project_membership_revoked',
+                          jsonb_build_object('project_id',%s::text))""",
+                (tenant_a, owner_id, outsider_id, str(viewable)),
+            )
+        finally:
+            conn.execute("ALTER TABLE pm.project_members ENABLE TRIGGER USER")
+    assert outsider.get_project_memory(viewable) is None
+
     # Client GUCs are not identity credentials; session_user remains decisive.
     with psycopg.connect(os.environ["PM_OTHER_DSN"]) as conn:
         conn.execute("SELECT set_config('pm.actor_user_id',%s,false)", (str(owner_id),))
