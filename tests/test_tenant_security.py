@@ -46,7 +46,7 @@ def _seed_project_member(admin_dsn: str, tenant_id: uuid.UUID,
                 """INSERT INTO pm.tenant_audit_events
                      (tenant_id,actor_user_id,subject_user_id,event_type,details)
                    VALUES(%s,%s,%s,'project_membership_fixture_seeded',
-                          jsonb_build_object('project_id',%s::text,'role',%s))""",
+                          jsonb_build_object('project_id',%s::text,'role',%s::text))""",
                 (tenant_id, added_by, user_id, str(project_id), role),
             )
         finally:
