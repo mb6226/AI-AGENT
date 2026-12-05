@@ -453,6 +453,35 @@ CREATE TRIGGER trg_tenant_audit_immutable
 BEFORE UPDATE OR DELETE ON pm.tenant_audit_events
 FOR EACH ROW EXECUTE FUNCTION pm.reject_immutable();
 
+-- Replace the permissive pre-M1 policies before installing tenant-aware ones.
+DROP POLICY IF EXISTS projects_member_read ON pm.projects;
+DROP POLICY IF EXISTS projects_owner_insert ON pm.projects;
+DROP POLICY IF EXISTS projects_member_update ON pm.projects;
+DROP POLICY IF EXISTS members_member_read ON pm.project_members;
+DROP POLICY IF EXISTS snapshots_member_read ON pm.memory_snapshots;
+DROP POLICY IF EXISTS sessions_member_read ON pm.sessions;
+DROP POLICY IF EXISTS objectives_member_read ON pm.objectives;
+DROP POLICY IF EXISTS decisions_member_read ON pm.decisions;
+DROP POLICY IF EXISTS tasks_member_read ON pm.tasks;
+DROP POLICY IF EXISTS evidence_member_read ON pm.evidence;
+DROP POLICY IF EXISTS events_member_read ON pm.memory_events;
+DROP POLICY IF EXISTS event_refs_member_read ON pm.event_evidence_refs;
+DROP POLICY IF EXISTS task_evidence_member_read ON pm.task_evidence;
+DROP POLICY IF EXISTS snapshots_runtime_insert ON pm.memory_snapshots;
+DROP POLICY IF EXISTS sessions_runtime_insert ON pm.sessions;
+DROP POLICY IF EXISTS sessions_runtime_update ON pm.sessions;
+DROP POLICY IF EXISTS objectives_runtime_insert ON pm.objectives;
+DROP POLICY IF EXISTS objectives_runtime_update ON pm.objectives;
+DROP POLICY IF EXISTS decisions_runtime_insert ON pm.decisions;
+DROP POLICY IF EXISTS decisions_runtime_update ON pm.decisions;
+DROP POLICY IF EXISTS tasks_runtime_insert ON pm.tasks;
+DROP POLICY IF EXISTS tasks_runtime_update ON pm.tasks;
+DROP POLICY IF EXISTS evidence_runtime_insert ON pm.evidence;
+DROP POLICY IF EXISTS evidence_runtime_update ON pm.evidence;
+DROP POLICY IF EXISTS events_runtime_insert ON pm.memory_events;
+DROP POLICY IF EXISTS event_refs_runtime_insert ON pm.event_evidence_refs;
+DROP POLICY IF EXISTS task_evidence_runtime_insert ON pm.task_evidence;
+
 -- RLS is forced on all tenant and Project-owned tables. pm_migrator is a
 -- NOLOGIN/NOBYPASSRLS owner for SECURITY DEFINER business/validation functions;
 -- its tenant-table policies are privileged, while its Project-data policies
