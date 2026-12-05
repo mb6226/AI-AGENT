@@ -64,10 +64,13 @@ def _invoke(tool_name: str, operation: Callable[[], Any]) -> Any:
 
 
 @mcp.tool()
-def create_project(name: str, slug: str, description: str = "", idempotency_key: str = "") -> dict:
-    """Create a project owned by the authenticated database identity."""
+def create_project(name: str, slug: str, description: str = "",
+                   idempotency_key: str = "", tenant_id: str = "") -> dict:
+    """Create a project for an active tenant membership; tenant_id is a validated selector."""
+    selected_tenant = uuid.UUID(tenant_id) if tenant_id else None
     return _invoke("create_project", lambda: service.create_project(
-        name, slug, description, idempotency_key or None
+        name, slug, description, idempotency_key or None,
+        tenant_id=selected_tenant
     ))
 
 
