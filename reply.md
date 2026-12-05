@@ -1,710 +1,755 @@
-# AI PROJECT MANAGER
-# Complete First Vertical Slice — Build-Ready Technical Specification
+# AI Project Manager
+# Adversarial Technical Audit and Corrected First Vertical Slice Specification
 
-**Document Version:** 2.0  
-**Document Status:** PROPOSED — COMPLETE TECHNICAL SPECIFICATION  
-**Implementation Status:** NOT STARTED / NOT VERIFIED  
-**Test Status:** NOT EXECUTED  
-**Deployment Status:** NOT EXECUTED  
-**Repository:** `mb6226/AI-AGENT`  
-**Scope:** Persistent project memory, MCP integration, and independent Conversation A → B → C continuity.
-
----
-
-# 1. Executive Summary
-
-## 1.1 Product Definition
-
-The product boundary is:
-
-**AI Project Manager = Project Management Engine + Persistent Project Memory**
-
-These are two integrated foundational subsystems.
-
-### Project Management Engine
-
-Responsible for:
-
-- Project identity and lifecycle.
-- Objectives.
-- Decisions.
-- Tasks.
-- Evidence relationships.
-- Project state transitions.
-- Authorization.
-- Project execution coordination.
-
-### Persistent Project Memory
-
-Responsible for:
-
-- Immutable event history.
-- Authoritative project state.
-- Session records.
-- Snapshots.
-- Historical reconstruction.
-- Evidence provenance.
-- Integrity validation.
-- Cross-conversation continuity.
-- Interrupted-session recovery.
-
-Neither subsystem is optional.
-
-Persistent Project Memory is a mandatory foundational subsystem, not an optional feature or a convenience layer.
-
-## 1.2 Fundamental Architecture Principles
-
-1. The backend is the authoritative source of project state.
-2. ChatGPT conversation history is not authoritative project memory.
-3. Model-generated recollection is not proof of persistence.
-4. Plugin instructions are not a persistence mechanism.
-5. Every new conversation must initialize an independent backend session.
-6. The project identity remains stable across conversations.
-7. Every accepted project state transition must be persisted.
-8. State changes and corresponding events must be committed atomically.
-9. Historical events must be immutable.
-10. A snapshot must represent a precise committed event sequence.
-11. Evidence must have explicit relationships to project records.
-12. Authentication and authorization must be enforced by the backend.
-13. A write must not proceed when project continuity cannot be established.
-14. No implementation or test may be reported as completed without actual evidence.
-
-## 1.3 First Vertical Slice Objective
-
-The first slice must prove that:
-
-- A user can authenticate through the installed ChatGPT MCP App.
-- The backend can create a project.
-- The backend can persist project records and immutable events.
-- Conversation A can create an objective, decision, task, and evidence.
-- Conversation B can independently recover the same project.
-- Conversation B can update the task.
-- Conversation C can independently verify that update.
-- None of the three conversations requires the previous conversation transcript.
-
-The test must use actual ChatGPT conversations for the final integration acceptance.
+**Audited document:** `mb6226/AI-AGENT`, `main`, `reply.md`  
+**Reviewed blob SHA:** `336c36bf661d4ae42ff832d3908f8d3e7acfae61`  
+**Audit scope:** PostgreSQL, event and snapshot integrity, transactions, idempotency, security, MCP contracts, A/B/C continuity, ChatGPT integration  
+**Implementation status:** NOT STARTED  
+**Migration execution:** NOT EXECUTED  
+**Automated tests:** NOT EXECUTED  
+**Actual ChatGPT integration:** NOT EXECUTED  
+**Owner decisions DEC-01 through DEC-05:** UNRESOLVED
 
 ---
 
-# 2. Scope and Exclusions
+# 1. Executive Verdict
 
-## 2.1 Included
+## 1.1 Final verdict
 
-The first slice includes:
+# NOT READY
 
-- One authenticated test user.
-- One project.
-- One OWNER membership.
-- Independent backend sessions.
-- One objective.
-- One proposed and approved decision.
-- One task.
-- One evidence record.
-- Explicit task-evidence linkage.
-- Immutable event history.
-- Project sequence allocation.
-- Versioned snapshots.
-- Idempotent writes.
-- Optimistic concurrency.
-- OAuth authentication.
-- MCP tool discovery and invocation.
-- A/B/C cross-conversation recovery.
-- Database integrity tests.
-- Actual ChatGPT integration acceptance.
+The existing specification is a useful architectural proposal, but it does not yet provide a sufficiently precise and internally consistent implementation contract for the first vertical slice.
 
-## 2.2 Excluded
+An experienced engineering team would still have to invent or decide important behavior while implementing it.
 
-The first slice does not include:
+That is unacceptable for a document describing itself as complete and build-ready.
 
-- Autonomous multi-agent execution.
-- General-purpose scheduling.
-- Advanced resource leveling.
-- Vector databases.
-- Semantic memory search.
-- External GitHub write operations.
-- Production multi-organization administration.
-- Complex team hierarchies.
-- Full project reporting.
-- External task execution.
-- General-purpose file storage.
-- Raw conversation transcript archival.
-- Distributed microservices.
-- Automatic approval of business decisions.
-- Automatic execution of external side effects.
+The principal reasons are:
 
-These exclusions do not remove the future architectural requirements. They limit the initial implementation to a testable vertical slice.
+1. Migration 0001 does not implement the deferred owner constraint.
+2. Owner deletion and demotion are not actually prevented.
+3. Event immutability is described, but the proposed trigger is not included in Migration 0001.
+4. Snapshot immutability is not implemented.
+5. The event hash is declared as a required field, but no executable mechanism calculates or validates it.
+6. `projects.memory_sequence` and `projects.last_event_hash` have no implemented event-allocation mechanism.
+7. The task completion trigger is described but absent from the migration.
+8. No runtime database roles or permission restrictions are defined in executable SQL.
+9. The event aggregate reference is polymorphic and lacks a database-enforced aggregate-existence relationship.
+10. The event evidence references are not included in the hash calculation through a formally defined canonical representation.
+11. Idempotency does not adequately handle concurrent duplicate requests and incomplete reservation states.
+12. The proposed universal transaction order is inconsistent with operations such as project creation and session-start retries.
+13. MCP inputs and outputs are examples, not complete strict JSON Schemas.
+14. The A/B/C event sequence is arithmetically coherent, but some session, snapshot, idempotency, and context-version semantics are insufficiently defined.
+15. The target ChatGPT account's ability to invoke write-enabled custom MCP tools is not established.
 
----
+## 1.2 What is accepted
 
-# 3. Repository Inspection and Current State
+The following architectural decisions remain valid:
 
-## 3.1 Inspected Repository
+- AI Project Manager = Project Management Engine + Persistent Project Memory.
+- Persistent Project Memory is mandatory.
+- PostgreSQL is the proposed authoritative relational store, not an approved owner decision.
+- Event history and mutable projections are separate concepts.
+- Every conversation has an independent backend session.
+- Project identity remains stable across conversations.
+- State transitions and events must commit atomically.
+- Evidence must have explicit relationships.
+- Recovery must not depend on the previous ChatGPT transcript.
+- Authorization must be enforced by the backend.
+- Actual ChatGPT A/B/C acceptance is required separately from simulated tests.
 
-Repository:
+The corrections below preserve this architecture.
 
-`mb6226/AI-AGENT`
+## 1.3 Evidence labels used in this audit
 
-Branch inspected:
-
-`main`
-
-Inspection date:
-
-2026-12-05
-
-### Verified inspection results
-
-| Item | Result |
+| Label | Meaning |
 |---|---|
-| Repository | VERIFIED |
-| Default branch | `main` |
-| Root tree | `reply.md` only |
-| Current specification | Present |
-| Backend source | Not present in inspected tree |
-| Database migrations | Not present in inspected tree |
-| MCP server | Not present in inspected tree |
-| Automated test suite | Not present in inspected tree |
-| Deployment configuration | Not present in inspected tree |
-| Actual ChatGPT connection | UNKNOWN |
-| Actual Persistent Memory service | UNKNOWN |
-| A/B/C acceptance | NOT EXECUTED |
-
-The inspected repository is public.
-
-It must not be used as the storage location for private project memory.
-
-The backend database and its operational storage must be separate from the public repository.
-
-## 3.2 Existing Project Manager Skill
-
-The installed Project Manager skill can provide:
-
-- Operating instructions.
-- Planning behavior.
-- Project-management methodology.
-- Evidence-oriented reasoning.
-- Decision and task management guidance.
-
-It does not, by itself, establish:
-
-- A backend connection.
-- A stable authenticated identity.
-- A database.
-- A project session.
-- A persistent event history.
-- Cross-conversation recovery.
-
-The MCP App and backend specified here provide those missing capabilities.
-
-**VERIFIED:** An installed instruction skill is not equivalent to a connected persistent backend.
-
-**UNKNOWN:** Whether an actual custom MCP App is currently installed and connected to this proposed backend.
+| VERIFIED | Directly established from the inspected specification or current platform documentation |
+| DEFECT | A concrete contradiction, omission, or incorrect guarantee |
+| PROPOSED CORRECTION | A specific replacement design |
+| APPLICATION GUARANTEE | Requires correct backend transaction or domain-service behavior |
+| DATABASE GUARANTEE | Enforced by PostgreSQL constraints, triggers, or privileges |
+| NOT EXECUTED | Requires real PostgreSQL, MCP, deployment, or ChatGPT testing |
 
 ---
 
-# 4. Architecture
+# 2. Critical Defects
 
-## 4.1 Logical Architecture
+## CRIT-01 — Migration 0001 does not implement its claimed owner invariant
 
-```text
-                    USER
-                      |
-                      v
-              CHATGPT CONVERSATION
-                      |
-                      v
-              INSTALLED MCP APP
-                      |
-                      | MCP tool invocation
-                      v
-                OAUTH AUTH
-                      |
-                      v
-                 MCP SERVER
-                      |
-                      v
-             PROJECT MANAGEMENT
-                 DOMAIN ENGINE
-                      |
-             +--------+--------+
-             |                 |
-             v                 v
-        PROJECT STATE     MEMORY SERVICE
-             |                 |
-             +--------+--------+
-                      |
-                      v
-                 POSTGRESQL
-                      |
-             +--------+--------+
-             |                 |
-             v                 v
-       PROJECTIONS       IMMUTABLE EVENTS
-             |
-             v
-          SNAPSHOTS
-```
+**Location:** Sections 8.3, 8.4, 20, 21, 31.
 
-## 4.2 Integration Boundary
+**Problem**
 
-The required integration boundary is:
+Migration 0001 creates `projects` and `project_members`, but it does not create the deferred constraint trigger described in Section 8.4.
 
-**ChatGPT → Installed MCP App → OAuth → MCP Server → Domain Engine → Memory Service → PostgreSQL**
+The database therefore does not guarantee that the designated project owner is actually an OWNER member at transaction commit.
 
-Each component has a separate responsibility.
+It also does not prevent deletion or demotion of the designated owner.
 
-| Component | Responsibility |
-|---|---|
-| ChatGPT | User interaction and model reasoning |
-| Installed MCP App | Exposes backend tools to ChatGPT |
-| OAuth | Authenticates the user |
-| MCP Server | Tool discovery, transport, validation, invocation |
-| Domain Engine | Project rules and state transitions |
-| Memory Service | Events, snapshots, replay, integrity |
-| PostgreSQL | Authoritative durable storage |
+A prose instruction to insert an owner membership in the same transaction is not equivalent to a database invariant.
 
-ChatGPT must never access PostgreSQL directly.
+**Impact**
 
-The model must never receive database credentials.
+A committed project could have:
 
-The backend must not trust a model-generated user ID.
+- No OWNER membership.
+- An owner user who is not a project member.
+- A designated owner whose membership was demoted.
+- An owner membership that was deleted.
 
-## 4.3 Deployment Topology
+**Correction**
 
-The initial deployment is a modular monolith.
+The replacement migration in Section 5 adds:
 
-```text
-                    CHATGPT WEB
-                         |
-                         | HTTPS
-                         v
-              PUBLIC MCP ENDPOINT
-                         |
-                         v
-                NODE.JS APPLICATION
-                         |
-          +--------------+--------------+
-          |              |              |
-          v              v              v
-       AUTH          MCP SERVER     DOMAIN ENGINE
-                                         |
-                                         v
-                                    MEMORY SERVICE
-                                         |
-                                         v
-                                   PRIVATE NETWORK
-                                         |
-                                         v
-                                     POSTGRESQL
-```
+- A partial unique index permitting at most one OWNER per project.
+- A deferred constraint trigger on `projects`.
+- A deferred constraint trigger on `project_members`.
+- Final-state validation at transaction commit.
 
-The database must not be publicly exposed.
+Owner transfer remains outside the first slice. The database structure permits a future explicitly designed transfer transaction, but no owner-transfer MCP tool is included.
 
-The application must be reachable by ChatGPT through an approved HTTPS endpoint or a supported Secure MCP Tunnel.
+**Verification**
+
+NOT EXECUTED. Required tests:
+
+1. Insert project without owner membership; commit must fail.
+2. Insert project and owner membership in one transaction; commit must succeed.
+3. Delete designated owner membership; commit must fail.
+4. Demote designated owner; commit must fail.
+5. Attempt to create two OWNER memberships; unique constraint must fail.
+
+## CRIT-02 — Event immutability is not implemented in Migration 0001
+
+**Location:** Sections 8.3, 8.6, 21, 31.
+
+**Problem**
+
+The migration creates `memory_events`, but the proposed `reject_memory_event_mutation()` trigger appears only in later explanatory prose.
+
+There is no executable `CREATE TRIGGER` in Migration 0001.
+
+There are also no runtime permissions preventing event modification.
+
+**Impact**
+
+The claimed immutable event history is not established by the actual migration.
+
+A runtime database identity with excessive privileges could update or delete historical events.
+
+**Correction**
+
+The replacement migration includes:
+
+- A `BEFORE UPDATE OR DELETE` trigger.
+- Runtime privileges excluding event UPDATE and DELETE.
+- No runtime ownership of the event table.
+- No runtime permission to alter the table or disable its trigger.
+
+Corrections to historical facts must be appended as new events.
+
+**Verification**
+
+NOT EXECUTED. Attempt UPDATE and DELETE using the actual runtime database role. Both must fail.
+
+## CRIT-03 — Snapshot immutability is absent
+
+**Location:** Sections 10, 21, 31.
+
+**Problem**
+
+The specification calls snapshots immutable, but Migration 0001 does not create an immutability trigger or restrict runtime permissions.
+
+**Impact**
+
+A snapshot could be rewritten after creation while retaining its original identity and sequence.
+
+This invalidates its value as a reproducible recovery checkpoint.
+
+**Correction**
+
+The replacement migration:
+
+- Rejects snapshot UPDATE and DELETE.
+- Calculates the snapshot hash during insertion.
+- Validates that its watermark equals the current committed project sequence.
+- Stores the event hash at the snapshot watermark.
+- Restricts the runtime role to SELECT and INSERT.
+
+**Verification**
+
+NOT EXECUTED. Attempt snapshot UPDATE and DELETE using the runtime role. Both must fail.
+
+## CRIT-04 — Event hash-chain calculation is not executable
+
+**Location:** Sections 8.7, 9, 10, 11.
+
+**Problem**
+
+The current migration requires `event_hash`, but does not calculate it.
+
+The specification also does not define an exact byte-for-byte canonical representation.
+
+The following questions remain unanswered:
+
+- Are UUIDs lowercase or uppercase?
+- How are timestamps serialized?
+- Is JSON object key order significant?
+- Is whitespace significant?
+- Are absent and null values different?
+- Are evidence references included?
+- Is the previous hash encoded as hexadecimal or raw bytes?
+- Does the hash include the event ID?
+- Which event fields are immutable inputs to the hash?
+
+**Impact**
+
+Two implementations could calculate different hashes for the same logical event.
+
+A hash chain that cannot be reproduced independently is not a reliable integrity mechanism.
+
+**Correction**
+
+The replacement migration defines a PostgreSQL-generated canonical JSONB representation, using PostgreSQL 16 JSONB textual output and UTF-8 bytes.
+
+The hash is:
+
+`SHA-256(UTF8(canonical_event_jsonb::text))`
+
+The canonical representation is versioned as `pm-event-v1`.
+
+The database trigger:
+
+1. Locks the project row.
+2. Checks the expected next sequence.
+3. Obtains the previous committed event hash.
+4. Generates the canonical representation.
+5. Calculates the hash.
+6. Inserts the event.
+7. Advances the project sequence and latest hash.
+
+The exact canonical fields are defined in Section 6.
+
+**Verification**
+
+NOT EXECUTED. Required independent verification:
+
+- Insert a known event.
+- Read its canonical representation.
+- Recalculate SHA-256 outside PostgreSQL.
+- Compare byte-for-byte with `event_hash`.
+- Recalculate the entire project chain.
+- Verify that a modified payload causes validation failure.
+
+## CRIT-05 — Project sequence allocation is only described
+
+**Location:** Sections 8.3, 8.7, 11, 12.
+
+**Problem**
+
+`projects.memory_sequence` and `projects.last_event_hash` exist, but Migration 0001 does not provide an executable allocation mechanism.
+
+The application is expected to update these fields, but the specification does not define one authoritative operation that guarantees:
+
+- Exactly one increment per event.
+- No committed sequence gaps.
+- Correct previous-hash selection.
+- Correct behavior under concurrent event insertion.
+- Rollback of the sequence when an event insert fails.
+
+**Impact**
+
+Two concurrent writers could allocate the same sequence or calculate a hash from the wrong predecessor if application code is incorrect.
+
+**Correction**
+
+A database trigger now owns sequence allocation.
+
+For each inserted event:
+
+`NEW.project_sequence = projects.memory_sequence + 1`
+
+The trigger locks the project row with `FOR UPDATE`, validates the sequence, calculates the hash, and updates the project's sequence and latest hash.
+
+A transaction rollback reverses both the event insertion and the project update.
+
+**Verification**
+
+NOT EXECUTED. Test concurrent writers and forced transaction rollback.
+
+## CRIT-06 — Task completion enforcement is missing from Migration 0001
+
+**Location:** Sections 8.9, 13, 21, 31.
+
+**Problem**
+
+The specification says a task cannot become DONE without verified completion evidence.
+
+However, Migration 0001 contains no task completion trigger.
+
+It also permits a runtime writer to insert an evidence record with `verification_status = 'VERIFIED'` if the writer supplies the required metadata.
+
+The database therefore cannot distinguish a real verification operation from a model-generated assertion.
+
+**Impact**
+
+A task could be marked DONE based on unverified or fabricated evidence.
+
+**Correction**
+
+The replacement migration:
+
+- Adds a trigger preventing the runtime role from creating VERIFIED evidence.
+- Adds a task transition trigger.
+- Requires a same-project `COMPLETION_PROOF` relationship.
+- Requires the linked evidence to be VERIFIED.
+- Requires verifier, verification timestamp, and method.
+
+No evidence-verification tool is included in the first slice.
+
+Therefore, the first-slice runtime cannot create VERIFIED evidence and cannot mark the test task DONE.
+
+That is intentional.
+
+**Verification**
+
+NOT EXECUTED. Test:
+
+- DONE with no evidence: reject.
+- DONE with USER_REPORTED evidence: reject.
+- DONE with UNVERIFIED evidence: reject.
+- DONE with verified completion proof created by an authorized verification path: accept.
+- Runtime attempt to insert VERIFIED evidence: reject.
+
+## CRIT-07 — Runtime database security is unspecified
+
+**Location:** Sections 7, 8, 20, 21.
+
+**Problem**
+
+The specification says the runtime role must not own immutable tables or disable triggers, but does not define:
+
+- Database roles.
+- Role ownership.
+- GRANT statements.
+- REVOKE statements.
+- Table-level permissions.
+- Column-level permissions.
+- Trigger execution privileges.
+- Migration privileges.
+- Runtime role membership.
+
+**Impact**
+
+The security model cannot be implemented from the migration.
+
+**Correction**
+
+The replacement migration creates:
+
+- `pm_runtime`
+- `pm_migrator`
+
+Both are NOLOGIN roles.
+
+The application login must be separately created by the deployment operator and granted membership in `pm_runtime`.
+
+The application must connect using the runtime role.
+
+The migration owner remains separate.
+
+The runtime role does not receive:
+
+- UPDATE or DELETE on events.
+- UPDATE or DELETE on snapshots.
+- UPDATE or DELETE on evidence.
+- UPDATE or DELETE on project membership.
+- Direct UPDATE on project sequence or event hash.
+- DDL permissions.
+- Trigger-management permissions.
+
+**Verification**
+
+NOT EXECUTED. Test with the exact deployed application login, not a superuser or migration owner.
 
 ---
 
-# 5. Technology Stack
+# 3. High-Priority Defects
 
-## 5.1 Proposed Stack
+## HIGH-01 — Aggregate existence is not database-enforced
 
-| Layer | Proposed technology |
-|---|---|
-| Runtime | Node.js 22 LTS |
-| Language | TypeScript |
-| HTTP framework | Fastify |
-| MCP | Official MCP TypeScript SDK |
-| MCP transport | Streamable HTTP |
-| Validation | Zod |
-| Database | PostgreSQL 16+ |
-| SQL access | Kysely or parameterized SQL |
-| Migrations | Explicit SQL migrations |
-| Authentication | OAuth 2.1 / OpenID Connect |
-| JWT validation | `jose` |
-| Unit testing | Vitest |
-| Integration testing | Vitest + isolated PostgreSQL |
-| Database testing | Testcontainers or equivalent |
-| MCP testing | MCP Inspector |
-| Local deployment | Docker Compose |
-| Production deployment | Owner-approved hosting environment |
+**Location:** Section 8.5.
 
-## 5.2 Technology Decision Status
+`memory_events.aggregate_id` is polymorphic.
 
-All entries in this section are **PROPOSED**.
+The current specification acknowledges that the application checks aggregate existence.
 
-The PostgreSQL recommendation does not approve DEC-02.
+That is weaker than the stated database integrity objective.
 
-The runtime and hosting recommendation does not approve a production technology baseline.
+**Correction**
 
-The final production technology stack remains subject to DEC-02.
+The replacement migration adds a `project_records` registry.
 
-## 5.3 Explicit Non-Requirements
+Every project-scoped aggregate receives a registry row through an AFTER INSERT trigger.
 
-The first slice does not require:
+Events reference:
 
-- Kafka.
-- RabbitMQ.
-- Redis.
-- Kubernetes.
-- A vector database.
-- A distributed event broker.
-- A separate microservice for each domain.
-- An autonomous agent framework.
+`(project_id, aggregate_type, aggregate_id)`
 
-A modular monolith and PostgreSQL are sufficient for this initial scope.
+through a composite foreign key.
+
+This guarantees that an event cannot reference an aggregate registry entry that does not exist.
+
+The registry is automatically populated for projects, sessions, objectives, decisions, tasks, and evidence.
+
+The registry does not, by itself, prove that the current projection version matches the event version. A deferred constraint trigger performs that check.
+
+## HIGH-02 — Snapshot consistency is described but not completely enforced
+
+**Location:** Section 10.
+
+The existing design correctly requires snapshot creation while holding the project lock.
+
+However, it does not define a database rule that rejects a snapshot with an incorrect watermark.
+
+**Correction**
+
+The replacement migration checks that:
+
+- The snapshot watermark equals `projects.memory_sequence`.
+- The snapshot's event hash equals the project's latest event hash.
+- The snapshot belongs to the same project.
+- The session references a snapshot with the expected start sequence.
+
+The application still has to build the snapshot state from a consistent projection view while holding the project lock.
+
+PostgreSQL validates the watermark and hash relationship, not the semantic correctness of every field in the JSON document.
+
+## HIGH-03 — Idempotency reservation and duplicate concurrency are incomplete
+
+**Location:** Sections 12 and 16.
+
+The existing table requires `project_id`, `event_id`, and `response_json` to exist immediately.
+
+That is unsuitable for an idempotency reservation created before a project exists or before an event is appended.
+
+The specification also does not fully define what happens when two requests with the same key arrive concurrently.
+
+**Correction**
+
+The replacement migration allows a transaction-local reservation with nullable result fields.
+
+A deferred constraint trigger rejects any incomplete idempotency record at commit.
+
+The unique key remains:
+
+`(user_id, operation, idempotency_key)`
+
+The application must insert the reservation using `INSERT ... ON CONFLICT DO NOTHING`.
+
+A conflicting insert waits for the competing transaction to commit or roll back.
+
+After the conflict resolves:
+
+- If the original committed, read and return its stored response.
+- If the original rolled back, the second transaction can create the reservation.
+- If the request hash differs, return `IDEMPOTENCY_KEY_REUSED`.
+
+No partial reservation can be committed.
+
+## HIGH-04 — Idempotency replay ordering is incorrect for some operations
+
+**Location:** Section 12.1.
+
+The universal transaction order places session validation before idempotency lookup.
+
+This can break a valid retry.
+
+For example, `pm_end_session` may have committed successfully, but the response may have been lost. The retry uses the same key, but the session is now COMPLETED.
+
+If session ACTIVE validation occurs before idempotency lookup, the backend rejects the retry instead of returning the original committed result.
+
+**Correction**
+
+For an existing project:
+
+1. Authenticate.
+2. Validate input.
+3. Begin transaction.
+4. Lock project.
+5. Validate current project membership and operation-level authorization.
+6. Look up or reserve idempotency key.
+7. If a matching committed result exists, return it.
+8. Only for a new operation, validate session status and context.
+9. Validate aggregate version.
+10. Execute the transition.
+11. Persist event, projection, and idempotency result.
+12. Commit.
+
+The authorization check remains before replay so a user who has since lost access cannot retrieve private project data through an idempotency replay.
+
+## HIGH-05 — Context snapshot and current sequence are conflated
+
+**Location:** Sections 10, 12, 16.
+
+A session snapshot is immutable and represents the state when the session started.
+
+After the session performs its first write, the current project sequence advances.
+
+If the backend requires the snapshot watermark to equal the current sequence on every subsequent write, the same session cannot perform a second write.
+
+**Correction**
+
+Separate these concepts:
+
+- `context_snapshot_id`: immutable session-start recovery checkpoint.
+- `expected_memory_sequence`: the latest project sequence observed by the caller.
+
+Every write must verify:
+
+1. The snapshot belongs to the current session and project.
+2. The snapshot is the session's assigned starting snapshot.
+3. The expected memory sequence equals the current project sequence under lock.
+
+The expected sequence is updated from every successful write response.
+
+The snapshot ID does not change.
+
+## HIGH-06 — Evidence references and event hashing are inconsistent
+
+**Location:** Sections 8.7, 13, 16.
+
+The specification includes evidence references in the hash representation but creates relational evidence links after event insertion.
+
+It does not define how the hash is calculated if the referenced rows do not yet exist.
+
+**Correction**
+
+Every event payload must contain an `evidence_ids` array.
+
+The array must be sorted by UUID in canonical order.
+
+The event hash includes that array.
+
+The relational `event_evidence_refs` table is populated in the same transaction.
+
+A deferred constraint trigger compares the payload's `evidence_ids` with the final relational references at commit.
+
+The event hash therefore does not depend on insertion order of the junction rows.
+
+## HIGH-07 — The MCP contracts are not implementation-complete
+
+**Location:** Section 16.
+
+The existing tool definitions use illustrative JSON objects.
+
+They do not define:
+
+- Required properties.
+- Property types and formats.
+- `additionalProperties: false`.
+- Minimum and maximum lengths.
+- Enum restrictions.
+- UUID formats.
+- Integer ranges.
+- Exact response types.
+- Error result structure.
+- Output schemas.
+- Tool annotations.
+- Authorization rules for each tool.
+
+**Correction**
+
+Section 8 below supplies complete strict schemas through a shared schema registry and exact per-tool input/output definitions.
+
+## HIGH-08 — The A/B/C test uses a stale session snapshot without defining the write rule
+
+**Location:** Sections 16 and 18.
+
+Conversation B starts with snapshot watermark 9, then updates the task at sequence 10.
+
+That is correct.
+
+But the specification must explicitly say that subsequent writes in B use expected sequence 10 while retaining snapshot 9.
+
+**Correction**
+
+The canonical A/B/C sequence is retained, with this distinction made explicit.
+
+## HIGH-09 — Session lifecycle and stale-session interruption need a precise policy
+
+**Location:** Sections 10 and 14.
+
+The existing design says an old session may be interrupted during a new session start.
+
+It does not specify whether this is one event, whether it happens before the new session event, or how the snapshot watermark is calculated.
+
+**Correction**
+
+For the canonical first-slice A/B/C test, sessions A and B are explicitly completed.
+
+No automatic interruption event is needed.
+
+For future stale-session recovery, the operation must:
+
+1. Lock the project.
+2. Identify the stale active session.
+3. Update its status and version.
+4. Append SESSION_INTERRUPTED.
+5. Advance project sequence.
+6. Create the new session.
+7. Append SESSION_STARTED.
+8. Create the new snapshot at the new sequence.
+
+Each event consumes exactly one sequence.
+
+This behavior is not used in the canonical A/B/C sequence.
 
 ---
 
-# 6. Stable Identity and Cross-Conversation Continuity
+# 4. Corrected Database Guarantees
 
-## 6.1 Stable Project Identity
+The corrected design distinguishes five enforcement layers.
 
-Every project receives a server-generated UUID.
-
-Example:
-
-```text
-project_id = 8d3c...-uuid
-```
-
-This ID remains stable throughout the project's lifecycle.
-
-A project ID is not a conversation ID.
-
-A project ID must never be regenerated merely because a new conversation starts.
-
-## 6.2 Stable User Identity
-
-The backend uses:
-
-```text
-OIDC issuer + OIDC subject
-```
-
-to resolve the authenticated user.
-
-The internal identity is:
-
-```text
-app_users.id
-```
-
-The backend must not use the following as its authoritative identity key:
-
-- Display name.
-- Email address alone.
-- ChatGPT conversation ID.
-- Model-generated user ID.
-- User-supplied owner ID.
-
-Email is optional profile information.
-
-## 6.3 Independent Sessions
-
-Each conversation receives a new backend session.
-
-Example:
-
-```text
-Conversation A
-  project_id = P1
-  session_id = SA
-
-Conversation B
-  project_id = P1
-  session_id = SB
-
-Conversation C
-  project_id = P1
-  session_id = SC
-```
-
-Required:
-
-```text
-P1 = P1 = P1
-
-SA != SB
-SB != SC
-SA != SC
-```
-
-The session ID is not reused between conversations.
-
-## 6.4 Recovery Mechanism
-
-A new conversation must:
-
-1. Authenticate the user.
-2. Discover accessible projects.
-3. Resolve the intended project.
-4. Create a new backend session.
-5. Read the latest committed project state.
-6. Validate the latest event sequence.
-7. Validate the latest usable snapshot.
-8. Recover records and previous session information.
-9. Return structured project context.
-10. Establish continuity before any project write.
-
-The backend does not need the previous ChatGPT transcript.
-
-The backend does not need the previous ChatGPT conversation ID.
-
-The continuity key is:
-
-**Authenticated user + stable project ID + durable project state + newly initialized backend session.**
-
-## 6.5 Multiple Project Selection
-
-`pm_list_projects` returns only projects accessible to the authenticated user.
-
-If there is one clear project match, the user may proceed.
-
-If multiple projects are plausible, the plugin must ask the user to select one.
-
-It must not silently choose a project based on fuzzy matching.
-
-A write must always include the exact selected `project_id`.
-
----
-
-# 7. Authentication and Authorization
-
-## 7.1 OAuth Flow
-
-Proposed flow:
-
-```text
-ChatGPT App
-    |
-    v
-Authorization Request
-    |
-    v
-OAuth Authorization Server
-    |
-    v
-User Authentication
-    |
-    v
-Authorization Code
-    |
-    v
-Token Exchange with PKCE
-    |
-    v
-Access Token
-    |
-    v
-MCP Server
-    |
-    v
-Token Validation
-    |
-    v
-Internal User Resolution
-```
-
-Use OAuth Authorization Code with PKCE/S256.
-
-The exact identity provider remains unresolved under DEC-02.
-
-## 7.2 Token Validation
-
-For every protected MCP tool invocation, the server validates:
-
-- Signature.
-- Issuer.
-- Audience.
-- Expiration.
-- Not-before time, if present.
-- Required scopes.
-- Token validity and revocation policy, where supported.
-
-The server must not trust unverified JWT claims.
-
-The server must not accept a user ID in tool input.
-
-## 7.3 Required Scopes
-
-```text
-pm:read
-pm:write
-```
-
-Read operations require `pm:read`.
-
-Write operations require `pm:write`.
-
-Additional role authorization is still required.
-
-Scopes alone do not grant project access.
-
-## 7.4 Role Matrix
-
-| Role | Read | Create project | Create/update records | Approve decision |
+| Guarantee | PostgreSQL constraint/trigger | Database permissions | Application transaction | Recovery service |
 |---|---:|---:|---:|---:|
-| OWNER | Yes | Yes | Yes | Yes |
-| EDITOR | Yes | No | Yes | No |
-| VIEWER | Yes | No | No | No |
+| Unique OIDC identity | Yes | — | Identity resolution | — |
+| Project membership uniqueness | Yes | Yes | Yes | — |
+| Designated owner membership | Deferred trigger | Yes | Yes | — |
+| Prevent owner deletion/demotion | Deferred trigger | Yes | Yes | — |
+| Project-scoped record references | Composite FKs | Yes | Yes | — |
+| Event aggregate existence | Registry FK | Yes | Registry creation | — |
+| Event sequence uniqueness | Unique constraint | Yes | Yes | Sequence verification |
+| Event sequence allocation | Trigger | Yes | Project lock | Chain validation |
+| Event hash calculation | Trigger | Yes | Payload canonicalization | Recalculation |
+| Event immutability | Trigger | Yes | — | Detect tampering |
+| Snapshot immutability | Trigger | Yes | — | Detect tampering |
+| Snapshot watermark | Trigger | Yes | Snapshot creation | Validate/rebuild |
+| Snapshot state correctness | No complete semantic proof | Yes | Yes | Replay comparison |
+| Event evidence reference consistency | Deferred trigger | Yes | Yes | Validate |
+| Aggregate version continuity | Trigger | Yes | Yes | Replay |
+| Projection/event version match | Deferred trigger | Yes | Yes | Replay comparison |
+| Decision approval actor is OWNER | Trigger/FK | Yes | Explicit approval | Audit |
+| Task DONE has verified proof | Trigger | Yes | Domain transition | Audit |
+| Atomic projection/event write | Transaction boundary | Yes | Yes | Replay |
+| Idempotency uniqueness | Unique constraint | Yes | Reservation protocol | Operation lookup |
+| Idempotency response completeness | Deferred trigger | Yes | Same transaction | Operation lookup |
+| OAuth token validity | No | — | Auth middleware | — |
+| User role authorization | Membership FK plus domain checks | Yes | Yes | Audit |
+| Session ownership | Composite FK | Yes | Yes | Recovery |
+| ChatGPT conversation independence | No | — | New session per conversation | A/B/C test |
 
-The first acceptance test uses one OWNER.
+**Important limitation:** PostgreSQL cannot prove that a natural-language claim is true. It can prove that a particular authenticated user recorded a particular event and that the event has not been silently rewritten through the normal runtime path.
 
-## 7.5 Session Ownership
-
-Every session must reference:
-
-- One project.
-- One authenticated application user.
-- One context snapshot.
-- One session lifecycle.
-
-A session is usable only if:
-
-1. The current OAuth identity resolves to its `user_id`.
-2. The user is still a member of its project.
-3. The session belongs to that project.
-4. The session status is ACTIVE.
-5. The supplied snapshot belongs to that project.
-6. The session has not been completed or interrupted.
-
-A user cannot operate another user's session merely by supplying its UUID.
-
-## 7.6 Decision Approval
-
-Decision approval requires:
-
-- A valid access token.
-- `pm:write`.
-- Project OWNER membership.
-- Decision status PROPOSED.
-- Correct expected decision version.
-- Explicit user authorization.
-- A valid active session.
-
-The backend must record the authenticated approver.
-
-Model inference is not approval.
-
-A tool call must not infer approval merely because the user discussed or accepted the general direction.
+A hash chain is an integrity mechanism, not a truth oracle.
 
 ---
 
-# 8. Database Model
+# 5. Corrected Executable Migration 0001
 
-## 8.1 Database Tables
+## 5.1 Migration assumptions
 
-The initial schema contains:
+The following SQL targets PostgreSQL 16 or later.
 
-1. `app_users`
-2. `projects`
-3. `project_members`
-4. `sessions`
-5. `objectives`
-6. `decisions`
-7. `tasks`
-8. `evidence`
-9. `memory_events`
-10. `event_evidence_refs`
-11. `objective_evidence`
-12. `decision_evidence`
-13. `task_evidence`
-14. `memory_snapshots`
-15. `idempotency_requests`
+It is a proposed migration, not an executed migration.
 
-These tables form the minimum persistent domain and memory model.
+The migration assumes:
 
-## 8.2 Database Integrity Principles
+- The migration connection has permission to create roles.
+- The migration connection can install `pgcrypto`.
+- The migration runs under a dedicated schema/table owner.
+- The runtime application connects through a login role that is granted membership in `pm_runtime`.
+- The application sets its effective role to `pm_runtime`.
+- The application does not connect as a superuser or table owner.
 
-Every project-scoped record must carry `project_id`.
+A deployment operator must separately create the application login and grant it membership in `pm_runtime`.
 
-Every relationship between two project-scoped records must use a composite foreign key containing `project_id`.
-
-This prevents a record from one project from being linked to a record belonging to another project.
-
-The database must enforce:
-
-- User identity uniqueness.
-- Project membership uniqueness.
-- Project ownership.
-- Session ownership.
-- Project-scoped record references.
-- Project-scoped event references.
-- Evidence relationships.
-- Snapshot ownership.
-- Event sequence uniqueness.
-- Aggregate version uniqueness.
-- Event immutability.
-- Valid decision approval metadata.
-- Task completion evidence requirements.
-- Idempotency uniqueness.
-
-## 8.3 Complete Initial SQL Migration
-
-The following is the proposed complete initial migration.
-
-It is specification content only. It has not been applied or tested against a live PostgreSQL server.
-
-### Migration: `0001_initial_schema.sql`
+## 5.2 Corrected SQL
 
 ```sql
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- -----------------------------------------------------
--- 1. AUTHENTICATED APPLICATION USERS
--- -----------------------------------------------------
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = 'pm_runtime'
+    ) THEN
+        CREATE ROLE pm_runtime NOLOGIN;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = 'pm_migrator'
+    ) THEN
+        CREATE ROLE pm_migrator NOLOGIN;
+    END IF;
+END;
+$$;
+
+CREATE SCHEMA IF NOT EXISTS pm;
+
+REVOKE ALL ON SCHEMA pm FROM PUBLIC;
+GRANT USAGE ON SCHEMA pm TO pm_runtime;
+
+SET search_path = pm, public, pg_catalog;
+
+-- =====================================================
+-- 1. USERS
+-- =====================================================
 
 CREATE TABLE app_users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
     oidc_issuer TEXT NOT NULL,
     oidc_subject TEXT NOT NULL,
-
     email TEXT,
-
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     UNIQUE (oidc_issuer, oidc_subject)
 );
 
--- -----------------------------------------------------
+-- =====================================================
 -- 2. PROJECTS
--- -----------------------------------------------------
+-- =====================================================
 
 CREATE TABLE projects (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
-    name TEXT NOT NULL,
-    slug TEXT NOT NULL,
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 200),
+    slug TEXT NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,79}$'),
     description TEXT,
 
     status TEXT NOT NULL DEFAULT 'ACTIVE'
         CHECK (status IN ('ACTIVE', 'ARCHIVED')),
 
-    owner_user_id UUID NOT NULL
-        REFERENCES app_users(id),
+    owner_user_id UUID NOT NULL REFERENCES app_users(id),
+
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
 
     memory_sequence BIGINT NOT NULL DEFAULT 0
         CHECK (memory_sequence >= 0),
 
-    last_event_hash CHAR(64),
+    last_event_hash BYTEA,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     UNIQUE (owner_user_id, slug),
-    UNIQUE (id, owner_user_id)
+    UNIQUE (id, owner_user_id),
+
+    CHECK (
+        last_event_hash IS NULL
+        OR octet_length(last_event_hash) = 32
+    )
 );
 
--- -----------------------------------------------------
--- 3. PROJECT MEMBERS
--- -----------------------------------------------------
+-- =====================================================
+-- 3. MEMBERS
+-- =====================================================
 
 CREATE TABLE project_members (
-    project_id UUID NOT NULL,
-    user_id UUID NOT NULL,
+    project_id UUID NOT NULL REFERENCES projects(id),
+    user_id UUID NOT NULL REFERENCES app_users(id),
 
     role TEXT NOT NULL
         CHECK (role IN ('OWNER', 'EDITOR', 'VIEWER')),
@@ -714,20 +759,44 @@ CREATE TABLE project_members (
 
     PRIMARY KEY (project_id, user_id),
 
-    FOREIGN KEY (project_id)
-        REFERENCES projects(id),
-
-    FOREIGN KEY (user_id)
-        REFERENCES app_users(id),
-
     FOREIGN KEY (project_id, added_by)
         REFERENCES project_members(project_id, user_id)
         DEFERRABLE INITIALLY DEFERRED
 );
 
--- -----------------------------------------------------
--- 4. SESSIONS
--- -----------------------------------------------------
+CREATE UNIQUE INDEX uq_one_owner_per_project
+    ON project_members(project_id)
+    WHERE role = 'OWNER';
+
+-- =====================================================
+-- 4. AGGREGATE REGISTRY
+-- =====================================================
+
+CREATE TABLE project_records (
+    project_id UUID NOT NULL REFERENCES projects(id),
+
+    record_type TEXT NOT NULL
+        CHECK (
+            record_type IN (
+                'PROJECT',
+                'SESSION',
+                'OBJECTIVE',
+                'DECISION',
+                'TASK',
+                'EVIDENCE'
+            )
+        ),
+
+    record_id UUID NOT NULL,
+
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    PRIMARY KEY (project_id, record_type, record_id)
+);
+
+-- =====================================================
+-- 5. SESSIONS
+-- =====================================================
 
 CREATE TABLE sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -745,8 +814,7 @@ CREATE TABLE sessions (
             )
         ),
 
-    version INTEGER NOT NULL DEFAULT 1
-        CHECK (version > 0),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
 
     start_memory_sequence BIGINT NOT NULL
         CHECK (start_memory_sequence > 0),
@@ -757,7 +825,7 @@ CREATE TABLE sessions (
     last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     ended_at TIMESTAMPTZ,
 
-    last_verified_event_id UUID,
+    last_acknowledged_event_id UUID,
     next_action TEXT,
 
     UNIQUE (project_id, id),
@@ -772,25 +840,21 @@ CREATE TABLE sessions (
     )
 );
 
--- -----------------------------------------------------
--- 5. OBJECTIVES
--- -----------------------------------------------------
+-- =====================================================
+-- 6. OBJECTIVES
+-- =====================================================
 
 CREATE TABLE objectives (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
     project_id UUID NOT NULL,
 
-    title TEXT NOT NULL,
+    title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 300),
     description TEXT,
 
     status TEXT NOT NULL
-        CHECK (
-            status IN ('ACTIVE', 'COMPLETED', 'CANCELLED')
-        ),
+        CHECK (status IN ('ACTIVE', 'COMPLETED', 'CANCELLED')),
 
-    version INTEGER NOT NULL DEFAULT 1
-        CHECK (version > 0),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
 
     created_by UUID NOT NULL,
 
@@ -806,16 +870,15 @@ CREATE TABLE objectives (
         REFERENCES project_members(project_id, user_id)
 );
 
--- -----------------------------------------------------
--- 6. DECISIONS
--- -----------------------------------------------------
+-- =====================================================
+-- 7. DECISIONS
+-- =====================================================
 
 CREATE TABLE decisions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
     project_id UUID NOT NULL,
 
-    title TEXT NOT NULL,
+    title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 300),
     rationale TEXT,
 
     status TEXT NOT NULL
@@ -829,8 +892,7 @@ CREATE TABLE decisions (
             )
         ),
 
-    version INTEGER NOT NULL DEFAULT 1
-        CHECK (version > 0),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
 
     proposed_by UUID NOT NULL,
 
@@ -863,21 +925,21 @@ CREATE TABLE decisions (
             status <> 'APPROVED'
             AND approved_by IS NULL
             AND approved_at IS NULL
+            AND approval_note IS NULL
         )
     )
 );
 
--- -----------------------------------------------------
--- 7. TASKS
--- -----------------------------------------------------
+-- =====================================================
+-- 8. TASKS
+-- =====================================================
 
 CREATE TABLE tasks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
     project_id UUID NOT NULL,
     objective_id UUID NOT NULL,
 
-    title TEXT NOT NULL,
+    title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 300),
     description TEXT,
 
     status TEXT NOT NULL
@@ -893,8 +955,7 @@ CREATE TABLE tasks (
             )
         ),
 
-    version INTEGER NOT NULL DEFAULT 1
-        CHECK (version > 0),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
 
     created_by UUID NOT NULL,
 
@@ -910,13 +971,12 @@ CREATE TABLE tasks (
         REFERENCES project_members(project_id, user_id)
 );
 
--- -----------------------------------------------------
--- 8. EVIDENCE
--- -----------------------------------------------------
+-- =====================================================
+-- 9. EVIDENCE
+-- =====================================================
 
 CREATE TABLE evidence (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
     project_id UUID NOT NULL,
 
     evidence_type TEXT NOT NULL,
@@ -925,7 +985,7 @@ CREATE TABLE evidence (
     source_ref TEXT,
     description TEXT NOT NULL,
 
-    content_sha256 CHAR(64),
+    content_sha256 BYTEA,
 
     observed_at TIMESTAMPTZ,
 
@@ -935,7 +995,8 @@ CREATE TABLE evidence (
                 'USER_REPORTED',
                 'UNVERIFIED',
                 'VERIFIED',
-                'UNAVAILABLE'
+                'UNAVAILABLE',
+                'REJECTED'
             )
         ),
 
@@ -959,6 +1020,11 @@ CREATE TABLE evidence (
         REFERENCES project_members(project_id, user_id),
 
     CHECK (
+        content_sha256 IS NULL
+        OR octet_length(content_sha256) = 32
+    ),
+
+    CHECK (
         (
             verification_status = 'VERIFIED'
             AND verified_by IS NOT NULL
@@ -970,98 +1036,19 @@ CREATE TABLE evidence (
             verification_status <> 'VERIFIED'
             AND verified_by IS NULL
             AND verified_at IS NULL
+            AND verification_method IS NULL
         )
     )
 );
 
--- -----------------------------------------------------
--- 9. IMMUTABLE MEMORY EVENTS
--- -----------------------------------------------------
-
-CREATE TABLE memory_events (
-    event_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-
-    project_id UUID NOT NULL,
-
-    project_sequence BIGINT NOT NULL
-        CHECK (project_sequence > 0),
-
-    event_type TEXT NOT NULL,
-
-    event_schema_version INTEGER NOT NULL
-        CHECK (event_schema_version > 0),
-
-    aggregate_type TEXT NOT NULL,
-    aggregate_id UUID NOT NULL,
-
-    aggregate_version INTEGER NOT NULL
-        CHECK (aggregate_version > 0),
-
-    event_index SMALLINT NOT NULL DEFAULT 1
-        CHECK (event_index > 0),
-
-    actor_user_id UUID NOT NULL,
-    session_id UUID,
-
-    payload JSONB NOT NULL,
-
-    idempotency_key TEXT NOT NULL,
-    correlation_id UUID NOT NULL,
-
-    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    valid_time TIMESTAMPTZ,
-
-    previous_event_hash CHAR(64),
-    event_hash CHAR(64) NOT NULL,
-
-    UNIQUE (project_id, event_id),
-    UNIQUE (project_id, project_sequence),
-
-    UNIQUE (
-        project_id,
-        aggregate_type,
-        aggregate_id,
-        aggregate_version,
-        event_index
-    ),
-
-    FOREIGN KEY (project_id)
-        REFERENCES projects(id),
-
-    FOREIGN KEY (project_id, actor_user_id)
-        REFERENCES project_members(project_id, user_id),
-
-    FOREIGN KEY (project_id, session_id)
-        REFERENCES sessions(project_id, id)
-);
-
--- -----------------------------------------------------
--- 10. EVENT TO EVIDENCE REFERENCES
--- -----------------------------------------------------
-
-CREATE TABLE event_evidence_refs (
-    project_id UUID NOT NULL,
-    event_id UUID NOT NULL,
-    evidence_id UUID NOT NULL,
-
-    PRIMARY KEY (project_id, event_id, evidence_id),
-
-    FOREIGN KEY (project_id, event_id)
-        REFERENCES memory_events(project_id, event_id),
-
-    FOREIGN KEY (project_id, evidence_id)
-        REFERENCES evidence(project_id, id)
-);
-
--- -----------------------------------------------------
--- 11. OBJECTIVE TO EVIDENCE
--- -----------------------------------------------------
+-- =====================================================
+-- 10. EVIDENCE RELATIONSHIPS
+-- =====================================================
 
 CREATE TABLE objective_evidence (
     project_id UUID NOT NULL,
     objective_id UUID NOT NULL,
     evidence_id UUID NOT NULL,
-
     relationship_type TEXT NOT NULL DEFAULT 'SUPPORTS',
 
     PRIMARY KEY (project_id, objective_id, evidence_id),
@@ -1073,15 +1060,10 @@ CREATE TABLE objective_evidence (
         REFERENCES evidence(project_id, id)
 );
 
--- -----------------------------------------------------
--- 12. DECISION TO EVIDENCE
--- -----------------------------------------------------
-
 CREATE TABLE decision_evidence (
     project_id UUID NOT NULL,
     decision_id UUID NOT NULL,
     evidence_id UUID NOT NULL,
-
     relationship_type TEXT NOT NULL DEFAULT 'SUPPORTS',
 
     PRIMARY KEY (project_id, decision_id, evidence_id),
@@ -1092,10 +1074,6 @@ CREATE TABLE decision_evidence (
     FOREIGN KEY (project_id, evidence_id)
         REFERENCES evidence(project_id, id)
 );
-
--- -----------------------------------------------------
--- 13. TASK TO EVIDENCE
--- -----------------------------------------------------
 
 CREATE TABLE task_evidence (
     project_id UUID NOT NULL,
@@ -1126,24 +1104,138 @@ CREATE TABLE task_evidence (
         REFERENCES project_members(project_id, user_id)
 );
 
--- -----------------------------------------------------
--- 14. MEMORY SNAPSHOTS
--- -----------------------------------------------------
+-- =====================================================
+-- 11. EVENTS
+-- =====================================================
+
+CREATE TABLE memory_events (
+    event_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    project_id UUID NOT NULL,
+
+    project_sequence BIGINT NOT NULL CHECK (project_sequence > 0),
+
+    event_type TEXT NOT NULL
+        CHECK (
+            event_type IN (
+                'PROJECT_CREATED',
+                'SESSION_STARTED',
+                'SESSION_COMPLETED',
+                'SESSION_INTERRUPTED',
+                'OBJECTIVE_CREATED',
+                'DECISION_PROPOSED',
+                'DECISION_APPROVED',
+                'TASK_CREATED',
+                'TASK_STATUS_CHANGED',
+                'EVIDENCE_REGISTERED'
+            )
+        ),
+
+    event_schema_version INTEGER NOT NULL
+        CHECK (event_schema_version > 0),
+
+    aggregate_type TEXT NOT NULL
+        CHECK (
+            aggregate_type IN (
+                'PROJECT',
+                'SESSION',
+                'OBJECTIVE',
+                'DECISION',
+                'TASK',
+                'EVIDENCE'
+            )
+        ),
+
+    aggregate_id UUID NOT NULL,
+
+    aggregate_version INTEGER NOT NULL CHECK (aggregate_version > 0),
+    event_index SMALLINT NOT NULL DEFAULT 1 CHECK (event_index > 0),
+
+    actor_user_id UUID NOT NULL,
+    session_id UUID,
+
+    payload JSONB NOT NULL
+        CHECK (jsonb_typeof(payload) = 'object'),
+
+    idempotency_key TEXT NOT NULL,
+    correlation_id UUID NOT NULL,
+
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    valid_time TIMESTAMPTZ,
+
+    previous_event_hash BYTEA,
+    event_hash BYTEA NOT NULL DEFAULT decode(repeat('00', 32), 'hex'),
+
+    UNIQUE (project_id, event_id),
+    UNIQUE (project_id, project_sequence),
+
+    UNIQUE (
+        project_id,
+        aggregate_type,
+        aggregate_id,
+        aggregate_version,
+        event_index
+    ),
+
+    FOREIGN KEY (project_id)
+        REFERENCES projects(id),
+
+    FOREIGN KEY (project_id, actor_user_id)
+        REFERENCES project_members(project_id, user_id),
+
+    FOREIGN KEY (project_id, session_id)
+        REFERENCES sessions(project_id, id),
+
+    FOREIGN KEY (project_id, aggregate_type, aggregate_id)
+        REFERENCES project_records(project_id, record_type, record_id),
+
+    CHECK (
+        previous_event_hash IS NULL
+        OR octet_length(previous_event_hash) = 32
+    ),
+
+    CHECK (octet_length(event_hash) = 32)
+);
+
+-- =====================================================
+-- 12. EVENT EVIDENCE REFERENCES
+-- =====================================================
+
+CREATE TABLE event_evidence_refs (
+    project_id UUID NOT NULL,
+    event_id UUID NOT NULL,
+    evidence_id UUID NOT NULL,
+
+    PRIMARY KEY (project_id, event_id, evidence_id),
+
+    FOREIGN KEY (project_id, event_id)
+        REFERENCES memory_events(project_id, event_id),
+
+    FOREIGN KEY (project_id, evidence_id)
+        REFERENCES evidence(project_id, id)
+);
+
+-- =====================================================
+-- 13. SNAPSHOTS
+-- =====================================================
 
 CREATE TABLE memory_snapshots (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
     project_id UUID NOT NULL,
 
-    memory_sequence BIGINT NOT NULL
-        CHECK (memory_sequence > 0),
+    memory_sequence BIGINT NOT NULL CHECK (memory_sequence > 0),
 
     snapshot_schema_version INTEGER NOT NULL
         CHECK (snapshot_schema_version > 0),
 
-    state_json JSONB NOT NULL,
+    state_json JSONB NOT NULL
+        CHECK (jsonb_typeof(state_json) = 'object'),
 
-    state_sha256 CHAR(64) NOT NULL,
+    state_sha256 BYTEA NOT NULL
+        DEFAULT decode(repeat('00', 32), 'hex'),
+
+    event_hash_at_watermark BYTEA NOT NULL,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
@@ -1151,51 +1243,661 @@ CREATE TABLE memory_snapshots (
     UNIQUE (project_id, memory_sequence),
 
     FOREIGN KEY (project_id)
-        REFERENCES projects(id)
+        REFERENCES projects(id),
+
+    CHECK (octet_length(state_sha256) = 32),
+    CHECK (octet_length(event_hash_at_watermark) = 32)
 );
 
 ALTER TABLE sessions
 ADD CONSTRAINT fk_session_snapshot
 FOREIGN KEY (project_id, context_snapshot_id)
-REFERENCES memory_snapshots(project_id, id);
+REFERENCES memory_snapshots(project_id, id)
+DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE sessions
-ADD CONSTRAINT fk_session_last_verified_event
-FOREIGN KEY (project_id, last_verified_event_id)
-REFERENCES memory_events(project_id, event_id);
+ADD CONSTRAINT fk_session_last_event
+FOREIGN KEY (project_id, last_acknowledged_event_id)
+REFERENCES memory_events(project_id, event_id)
+DEFERRABLE INITIALLY DEFERRED;
 
--- -----------------------------------------------------
--- 15. IDEMPOTENCY REQUESTS
--- -----------------------------------------------------
+-- =====================================================
+-- 14. IDEMPOTENCY
+-- =====================================================
 
 CREATE TABLE idempotency_requests (
-    user_id UUID NOT NULL,
-
-    project_id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES app_users(id),
 
     operation TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
 
-    request_sha256 CHAR(64) NOT NULL,
+    request_sha256 BYTEA NOT NULL,
 
-    response_json JSONB NOT NULL,
-
-    event_id UUID NOT NULL,
+    project_id UUID,
+    event_id UUID,
+    response_json JSONB,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     PRIMARY KEY (user_id, operation, idempotency_key),
 
-    FOREIGN KEY (project_id, user_id)
-        REFERENCES project_members(project_id, user_id),
-
     FOREIGN KEY (project_id, event_id)
         REFERENCES memory_events(project_id, event_id)
+        DEFERRABLE INITIALLY DEFERRED,
+
+    CHECK (octet_length(request_sha256) = 32)
 );
 
--- -----------------------------------------------------
--- 16. INDEXES
--- -----------------------------------------------------
+-- =====================================================
+-- 15. REGISTRY POPULATION
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION register_project_record()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm, public, pg_catalog
+AS $$
+DECLARE
+    v_project_id UUID;
+    v_record_type TEXT;
+BEGIN
+    IF TG_TABLE_NAME = 'projects' THEN
+        v_project_id := NEW.id;
+        v_record_type := 'PROJECT';
+    ELSE
+        v_project_id := NEW.project_id;
+        v_record_type := CASE TG_TABLE_NAME
+            WHEN 'sessions' THEN 'SESSION'
+            WHEN 'objectives' THEN 'OBJECTIVE'
+            WHEN 'decisions' THEN 'DECISION'
+            WHEN 'tasks' THEN 'TASK'
+            WHEN 'evidence' THEN 'EVIDENCE'
+        END;
+    END IF;
+
+    INSERT INTO project_records(project_id, record_type, record_id)
+    VALUES (v_project_id, v_record_type, NEW.id);
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_project_registry
+AFTER INSERT ON projects
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+CREATE TRIGGER trg_session_registry
+AFTER INSERT ON sessions
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+CREATE TRIGGER trg_objective_registry
+AFTER INSERT ON objectives
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+CREATE TRIGGER trg_decision_registry
+AFTER INSERT ON decisions
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+CREATE TRIGGER trg_task_registry
+AFTER INSERT ON tasks
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+CREATE TRIGGER trg_evidence_registry
+AFTER INSERT ON evidence
+FOR EACH ROW EXECUTE FUNCTION register_project_record();
+
+-- =====================================================
+-- 16. OWNER MEMBERSHIP INVARIANT
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION assert_project_owner_membership()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_project_id UUID;
+    v_owner UUID;
+BEGIN
+    IF TG_TABLE_NAME = 'projects' THEN
+        v_project_id := COALESCE(NEW.id, OLD.id);
+    ELSE
+        v_project_id := COALESCE(NEW.project_id, OLD.project_id);
+    END IF;
+
+    SELECT owner_user_id
+      INTO v_owner
+      FROM projects
+     WHERE id = v_project_id;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM project_members
+         WHERE project_id = v_project_id
+           AND user_id = v_owner
+           AND role = 'OWNER'
+    ) THEN
+        RAISE EXCEPTION
+            'Project % must have its designated OWNER membership',
+            v_project_id
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER trg_project_owner_check
+AFTER INSERT OR UPDATE OF owner_user_id ON projects
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION assert_project_owner_membership();
+
+CREATE CONSTRAINT TRIGGER trg_member_owner_check
+AFTER INSERT OR UPDATE OR DELETE ON project_members
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION assert_project_owner_membership();
+
+-- =====================================================
+-- 17. EVENT IMMUTABILITY
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION reject_immutable_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION
+        '% is immutable; append a correction instead',
+        TG_TABLE_NAME
+        USING ERRCODE = '55000';
+END;
+$$;
+
+CREATE TRIGGER trg_events_immutable
+BEFORE UPDATE OR DELETE ON memory_events
+FOR EACH ROW EXECUTE FUNCTION reject_immutable_mutation();
+
+CREATE TRIGGER trg_snapshots_immutable
+BEFORE UPDATE OR DELETE ON memory_snapshots
+FOR EACH ROW EXECUTE FUNCTION reject_immutable_mutation();
+
+CREATE TRIGGER trg_evidence_immutable
+BEFORE UPDATE OR DELETE ON evidence
+FOR EACH ROW EXECUTE FUNCTION reject_immutable_mutation();
+
+-- =====================================================
+-- 18. RUNTIME CANNOT ASSERT VERIFIED EVIDENCE
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION reject_runtime_verified_evidence()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF current_user = 'pm_runtime'
+       AND NEW.verification_status = 'VERIFIED' THEN
+        RAISE EXCEPTION
+            'Runtime role cannot create VERIFIED evidence'
+            USING ERRCODE = '42501';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_evidence_verification_authority
+BEFORE INSERT ON evidence
+FOR EACH ROW
+EXECUTE FUNCTION reject_runtime_verified_evidence();
+
+-- =====================================================
+-- 19. DECISION APPROVAL AUTHORIZATION
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION enforce_decision_approval()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.status = 'APPROVED' THEN
+        IF NEW.approved_by IS NULL OR NEW.approved_at IS NULL THEN
+            RAISE EXCEPTION 'Approval metadata is required'
+                USING ERRCODE = '23514';
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1
+              FROM project_members
+             WHERE project_id = NEW.project_id
+               AND user_id = NEW.approved_by
+               AND role = 'OWNER'
+        ) THEN
+            RAISE EXCEPTION 'Decision approver must be project OWNER'
+                USING ERRCODE = '42501';
+        END IF;
+
+        IF TG_OP = 'UPDATE' AND OLD.status <> 'PROPOSED' THEN
+            RAISE EXCEPTION
+                'Only PROPOSED decisions can be approved'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_decision_approval
+BEFORE INSERT OR UPDATE ON decisions
+FOR EACH ROW
+EXECUTE FUNCTION enforce_decision_approval();
+
+-- =====================================================
+-- 20. TASK COMPLETION PROOF
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION enforce_task_completion_evidence()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.status = 'DONE'
+       AND (TG_OP = 'INSERT' OR OLD.status <> 'DONE') THEN
+
+        IF NOT EXISTS (
+            SELECT 1
+              FROM task_evidence te
+              JOIN evidence e
+                ON e.project_id = te.project_id
+               AND e.id = te.evidence_id
+             WHERE te.project_id = NEW.project_id
+               AND te.task_id = NEW.id
+               AND te.relationship_type = 'COMPLETION_PROOF'
+               AND e.verification_status = 'VERIFIED'
+               AND e.verified_by IS NOT NULL
+               AND e.verified_at IS NOT NULL
+               AND e.verification_method IS NOT NULL
+        ) THEN
+            RAISE EXCEPTION
+                'Task DONE requires verified completion evidence'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_task_completion_proof
+BEFORE INSERT OR UPDATE OF status ON tasks
+FOR EACH ROW
+EXECUTE FUNCTION enforce_task_completion_evidence();
+
+-- =====================================================
+-- 21. EVENT HASH AND PROJECT SEQUENCE
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION prepare_memory_event()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm, public, pg_catalog
+AS $$
+DECLARE
+    v_sequence BIGINT;
+    v_previous_hash BYTEA;
+    v_last_version INTEGER;
+    v_last_index SMALLINT;
+    v_canonical JSONB;
+BEGIN
+    SELECT memory_sequence, last_event_hash
+      INTO v_sequence, v_previous_hash
+      FROM projects
+     WHERE id = NEW.project_id
+     FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Project does not exist';
+    END IF;
+
+    IF NEW.project_sequence <> v_sequence + 1 THEN
+        RAISE EXCEPTION
+            'Expected project sequence %, received %',
+            v_sequence + 1,
+            NEW.project_sequence
+            USING ERRCODE = '40001';
+    END IF;
+
+    NEW.previous_event_hash := v_previous_hash;
+
+    SELECT aggregate_version, event_index
+      INTO v_last_version, v_last_index
+      FROM memory_events
+     WHERE project_id = NEW.project_id
+       AND aggregate_type = NEW.aggregate_type
+       AND aggregate_id = NEW.aggregate_id
+     ORDER BY project_sequence DESC
+     LIMIT 1;
+
+    IF NOT FOUND THEN
+        IF NEW.aggregate_version <> 1 OR NEW.event_index <> 1 THEN
+            RAISE EXCEPTION 'First aggregate event must be version 1/index 1';
+        END IF;
+    ELSE
+        IF NEW.aggregate_version = v_last_version THEN
+            IF NEW.event_index <> v_last_index + 1 THEN
+                RAISE EXCEPTION 'Aggregate event index is not contiguous';
+            END IF;
+        ELSIF NEW.aggregate_version = v_last_version + 1 THEN
+            IF NEW.event_index <> 1 THEN
+                RAISE EXCEPTION 'New aggregate version must start at index 1';
+            END IF;
+        ELSE
+            RAISE EXCEPTION 'Aggregate version is not contiguous';
+        END IF;
+    END IF;
+
+    v_canonical := jsonb_build_object(
+        'canonical_format', 'pm-event-v1',
+        'event_id', NEW.event_id::text,
+        'project_id', NEW.project_id::text,
+        'project_sequence', NEW.project_sequence,
+        'event_type', NEW.event_type,
+        'event_schema_version', NEW.event_schema_version,
+        'aggregate_type', NEW.aggregate_type,
+        'aggregate_id', NEW.aggregate_id::text,
+        'aggregate_version', NEW.aggregate_version,
+        'event_index', NEW.event_index,
+        'actor_user_id', NEW.actor_user_id::text,
+        'session_id', NEW.session_id::text,
+        'payload', NEW.payload,
+        'idempotency_key', NEW.idempotency_key,
+        'correlation_id', NEW.correlation_id::text,
+        'recorded_at_utc',
+            to_char(
+                NEW.recorded_at AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+            ),
+        'valid_time_utc',
+            CASE
+                WHEN NEW.valid_time IS NULL THEN NULL
+                ELSE to_char(
+                    NEW.valid_time AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+                )
+            END,
+        'previous_event_hash',
+            CASE
+                WHEN v_previous_hash IS NULL THEN NULL
+                ELSE encode(v_previous_hash, 'hex')
+            END
+    );
+
+    NEW.event_hash := digest(
+        convert_to(v_canonical::text, 'UTF8'),
+        'sha256'
+    );
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION advance_project_event_watermark()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm, public, pg_catalog
+AS $$
+BEGIN
+    UPDATE projects
+       SET memory_sequence = NEW.project_sequence,
+           last_event_hash = NEW.event_hash,
+           updated_at = now()
+     WHERE id = NEW.project_id;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_prepare_event
+BEFORE INSERT ON memory_events
+FOR EACH ROW
+EXECUTE FUNCTION prepare_memory_event();
+
+CREATE TRIGGER trg_advance_project_sequence
+AFTER INSERT ON memory_events
+FOR EACH ROW
+EXECUTE FUNCTION advance_project_event_watermark();
+
+-- =====================================================
+-- 22. EVENT EVIDENCE CONSISTENCY
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION validate_event_evidence_refs()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_expected JSONB;
+    v_actual JSONB;
+BEGIN
+    v_expected := COALESCE(NEW.payload -> 'evidence_ids', '[]'::jsonb);
+
+    IF jsonb_typeof(v_expected) <> 'array' THEN
+        RAISE EXCEPTION 'payload.evidence_ids must be an array';
+    END IF;
+
+    SELECT COALESCE(
+        jsonb_agg(evidence_id::text ORDER BY evidence_id),
+        '[]'::jsonb
+    )
+      INTO v_actual
+      FROM event_evidence_refs
+     WHERE project_id = NEW.project_id
+       AND event_id = NEW.event_id;
+
+    IF v_expected <> v_actual THEN
+        RAISE EXCEPTION
+            'Event evidence payload does not match relational references'
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER trg_event_evidence_consistency
+AFTER INSERT ON memory_events
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION validate_event_evidence_refs();
+
+-- =====================================================
+-- 23. EVENT/PROJECTION VERSION CONSISTENCY
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION validate_event_projection_version()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_table TEXT;
+    v_version INTEGER;
+BEGIN
+    v_table := CASE NEW.aggregate_type
+        WHEN 'PROJECT' THEN 'projects'
+        WHEN 'SESSION' THEN 'sessions'
+        WHEN 'OBJECTIVE' THEN 'objectives'
+        WHEN 'DECISION' THEN 'decisions'
+        WHEN 'TASK' THEN 'tasks'
+        WHEN 'EVIDENCE' THEN 'evidence'
+    END;
+
+    EXECUTE format(
+        'SELECT version FROM pm.%I WHERE id = $1 AND '
+        || CASE
+            WHEN NEW.aggregate_type = 'PROJECT' THEN 'id = $1'
+            ELSE 'project_id = $2'
+           END,
+        v_table
+    )
+    INTO v_version
+    USING NEW.aggregate_id, NEW.project_id;
+
+    IF v_version IS NULL OR v_version <> NEW.aggregate_version THEN
+        RAISE EXCEPTION
+            'Event aggregate version does not match projection version'
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER trg_event_projection_version
+AFTER INSERT ON memory_events
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION validate_event_projection_version();
+
+-- =====================================================
+-- 24. SNAPSHOT HASH AND WATERMARK
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION prepare_snapshot()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm, public, pg_catalog
+AS $$
+DECLARE
+    v_sequence BIGINT;
+    v_hash BYTEA;
+    v_canonical JSONB;
+BEGIN
+    SELECT memory_sequence, last_event_hash
+      INTO v_sequence, v_hash
+      FROM projects
+     WHERE id = NEW.project_id
+     FOR UPDATE;
+
+    IF NEW.memory_sequence <> v_sequence THEN
+        RAISE EXCEPTION
+            'Snapshot watermark must equal current project sequence';
+    END IF;
+
+    IF v_hash IS NULL THEN
+        RAISE EXCEPTION 'Cannot snapshot a project without an event';
+    END IF;
+
+    IF NEW.event_hash_at_watermark <> v_hash THEN
+        RAISE EXCEPTION 'Snapshot event hash does not match project watermark';
+    END IF;
+
+    v_canonical := jsonb_build_object(
+        'canonical_format', 'pm-snapshot-v1',
+        'project_id', NEW.project_id::text,
+        'memory_sequence', NEW.memory_sequence,
+        'snapshot_schema_version', NEW.snapshot_schema_version,
+        'state_json', NEW.state_json,
+        'event_hash_at_watermark', encode(v_hash, 'hex')
+    );
+
+    NEW.state_sha256 := digest(
+        convert_to(v_canonical::text, 'UTF8'),
+        'sha256'
+    );
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_prepare_snapshot
+BEFORE INSERT ON memory_snapshots
+FOR EACH ROW
+EXECUTE FUNCTION prepare_snapshot();
+
+-- =====================================================
+-- 25. SESSION SNAPSHOT CONSISTENCY
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION validate_session_snapshot()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_watermark BIGINT;
+BEGIN
+    IF NEW.context_snapshot_id IS NULL THEN
+        RAISE EXCEPTION 'Committed session must reference a snapshot';
+    END IF;
+
+    SELECT memory_sequence
+      INTO v_watermark
+      FROM memory_snapshots
+     WHERE project_id = NEW.project_id
+       AND id = NEW.context_snapshot_id;
+
+    IF NOT FOUND OR v_watermark <> NEW.start_memory_sequence THEN
+        RAISE EXCEPTION
+            'Session snapshot watermark must equal session start sequence';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER trg_session_snapshot_check
+AFTER INSERT OR UPDATE ON sessions
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION validate_session_snapshot();
+
+-- =====================================================
+-- 26. IDEMPOTENCY COMPLETENESS
+-- =====================================================
+
+CREATE OR REPLACE FUNCTION validate_idempotency_completion()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.project_id IS NULL
+       OR NEW.event_id IS NULL
+       OR NEW.response_json IS NULL THEN
+        RAISE EXCEPTION
+            'Idempotency reservation cannot commit incomplete'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM memory_events
+         WHERE project_id = NEW.project_id
+           AND event_id = NEW.event_id
+    ) THEN
+        RAISE EXCEPTION 'Idempotency event reference is invalid';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER trg_idempotency_complete
+AFTER INSERT OR UPDATE ON idempotency_requests
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION validate_idempotency_completion();
+
+-- =====================================================
+-- 27. INDEXES
+-- =====================================================
 
 CREATE INDEX idx_events_project_sequence
     ON memory_events(project_id, project_sequence);
@@ -1205,7 +1907,8 @@ CREATE INDEX idx_events_aggregate
         project_id,
         aggregate_type,
         aggregate_id,
-        aggregate_version
+        aggregate_version,
+        event_index
     );
 
 CREATE INDEX idx_sessions_project_user
@@ -1214,7 +1917,7 @@ CREATE INDEX idx_sessions_project_user
 CREATE INDEX idx_tasks_project_status
     ON tasks(project_id, status);
 
-CREATE INDEX idx_evidence_project
+CREATE INDEX idx_evidence_project_created
     ON evidence(project_id, created_at DESC);
 
 CREATE INDEX idx_snapshots_project_sequence
@@ -1223,3121 +1926,1969 @@ CREATE INDEX idx_snapshots_project_sequence
 CREATE INDEX idx_idempotency_created
     ON idempotency_requests(created_at);
 
+-- =====================================================
+-- 28. RUNTIME PERMISSIONS
+-- =====================================================
+
+REVOKE ALL ON ALL TABLES IN SCHEMA pm FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA pm FROM PUBLIC;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA pm FROM pm_runtime;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA pm FROM pm_runtime;
+
+GRANT SELECT, INSERT ON app_users TO pm_runtime;
+
+GRANT SELECT, INSERT ON projects TO pm_runtime;
+
+GRANT SELECT, INSERT ON project_members TO pm_runtime;
+
+GRANT SELECT ON project_records TO pm_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON sessions TO pm_runtime;
+
+GRANT SELECT, INSERT ON objectives TO pm_runtime;
+GRANT UPDATE (title, description, status, version, updated_at)
+    ON objectives TO pm_runtime;
+
+GRANT SELECT, INSERT ON decisions TO pm_runtime;
+GRANT UPDATE (
+    status,
+    version,
+    approved_by,
+    approved_at,
+    approval_note,
+    updated_at
+) ON decisions TO pm_runtime;
+
+GRANT SELECT, INSERT ON tasks TO pm_runtime;
+GRANT UPDATE (status, version, updated_at)
+    ON tasks TO pm_runtime;
+
+GRANT SELECT, INSERT ON evidence TO pm_runtime;
+
+GRANT SELECT, INSERT ON objective_evidence TO pm_runtime;
+GRANT SELECT, INSERT ON decision_evidence TO pm_runtime;
+GRANT SELECT, INSERT ON task_evidence TO pm_runtime;
+
+GRANT SELECT, INSERT ON memory_events TO pm_runtime;
+GRANT SELECT, INSERT ON event_evidence_refs TO pm_runtime;
+
+GRANT SELECT, INSERT ON memory_snapshots TO pm_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON idempotency_requests TO pm_runtime;
+
+REVOKE UPDATE, DELETE ON memory_events FROM pm_runtime;
+REVOKE UPDATE, DELETE ON memory_snapshots FROM pm_runtime;
+REVOKE UPDATE, DELETE ON evidence FROM pm_runtime;
+REVOKE UPDATE, DELETE ON project_members FROM pm_runtime;
+REVOKE UPDATE, DELETE ON project_records FROM pm_runtime;
+
+REVOKE UPDATE (memory_sequence, last_event_hash)
+    ON projects FROM pm_runtime;
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pm FROM PUBLIC;
+
 COMMIT;
 ```
 
-## 8.4 Owner Membership Enforcement
+## 5.3 Important migration review notes
 
-The project creator must become an OWNER member in the same transaction that creates the project.
+The migration is a corrected implementation proposal, not proof of executable correctness.
 
-The application transaction must:
+Before it can be approved, the implementation team must specifically validate the following PostgreSQL details:
 
-1. Insert the project with `owner_user_id`.
-2. Insert the project membership with role OWNER.
-3. Insert the PROJECT_CREATED event.
-4. Update the project memory sequence.
-5. Insert the idempotency result.
-6. Commit.
+1. The trigger and deferred-constraint behavior under the exact migration execution role.
+2. The function ownership and `SECURITY DEFINER` search paths.
+3. The dynamic projection-version query.
+4. The registry trigger ordering.
+5. The event-evidence deferred trigger.
+6. The session snapshot deferred trigger.
+7. The exact runtime role inheritance and `SET ROLE` configuration.
+8. The effect of transaction rollback on sequence and hash updates.
+9. The `pgcrypto` extension schema and function resolution.
+10. The migration's clean-database execution.
 
-The database must also enforce that the owner membership exists at commit time.
-
-A deferred constraint trigger must verify:
-
-```text
-projects.owner_user_id
-    ==
-project_members.user_id
-
-AND
-
-project_members.role
-    ==
-OWNER
-```
-
-for every committed project.
-
-The same trigger must prevent deletion or demotion of the designated owner unless an explicit owner-transfer operation is introduced in a later migration.
-
-The first slice does not implement owner transfer.
-
-## 8.5 Event Aggregate Integrity
-
-`memory_events.aggregate_id` is polymorphic.
-
-A normal foreign key cannot point to several different aggregate tables.
-
-Therefore:
-
-- Project membership is enforced by database foreign keys.
-- Session membership is enforced by composite foreign keys.
-- Evidence references are enforced by explicit junction tables.
-- Objective, Decision, Task, and Evidence aggregate existence is checked by the domain transaction.
-- Aggregate version is checked against the current projection.
-- An event must be inserted in the same transaction as the corresponding projection change.
-
-A domain event must never be committed without its corresponding state transition.
-
-## 8.6 Event Immutability
-
-The database must reject UPDATE and DELETE on `memory_events`.
-
-Proposed trigger:
-
-```sql
-CREATE OR REPLACE FUNCTION reject_memory_event_mutation()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-AS $$
-BEGIN
-    RAISE EXCEPTION
-        'memory_events are immutable';
-END;
-$$;
-
-CREATE TRIGGER trg_memory_events_immutable
-BEFORE UPDATE OR DELETE
-ON memory_events
-FOR EACH ROW
-EXECUTE FUNCTION reject_memory_event_mutation();
-```
-
-The application database role must not own the table.
-
-The migration owner should be separate from the runtime application role.
-
-The runtime role must not have permission to:
-
-- Disable the trigger.
-- Alter the event table.
-- Drop the trigger.
-- Delete event records.
-- Update event records.
-
-Corrections must append new events.
-
-## 8.7 Event Hash Chain
-
-Each event stores:
-
-- Previous event hash.
-- Event hash.
-- Project sequence.
-- Canonical event payload.
-
-The hash is calculated from a canonical representation of:
-
-```text
-project_id
-project_sequence
-event_type
-event_schema_version
-aggregate_type
-aggregate_id
-aggregate_version
-event_index
-actor_user_id
-session_id
-payload
-evidence references
-previous_event_hash
-```
-
-Use SHA-256.
-
-The project row stores the latest committed event hash.
-
-For the first event:
-
-```text
-previous_event_hash = NULL
-```
-
-For every subsequent event:
-
-```text
-previous_event_hash = prior event_hash
-```
-
-Hash verification must reconstruct the chain from the stored canonical content.
-
-A hash chain detects unauthorized modification or corruption. It does not prove that the original user statement was true.
-
-## 8.8 Decision Approval Constraints
-
-A decision can transition to APPROVED only when:
-
-- It is currently PROPOSED.
-- The expected version matches.
-- The authenticated actor is an OWNER.
-- `approved_by` is the authenticated user.
-- `approved_at` is set.
-- The approval event is inserted.
-- The decision version increments.
-
-The approval event and projection update must occur in the same transaction.
-
-The database check constraint ensures that an APPROVED record has approval metadata.
-
-The domain transaction and database role boundary ensure that only an OWNER performs the transition.
-
-An approved decision cannot be approved a second time.
-
-Changing an approved decision requires a new decision or a separately specified supersession operation.
-
-## 8.9 Task Completion Requirements
-
-Task transitions:
-
-```text
-BACKLOG -> READY
-READY -> IN_PROGRESS
-IN_PROGRESS -> BLOCKED
-IN_PROGRESS -> IN_REVIEW
-IN_REVIEW -> DONE
-BLOCKED -> IN_PROGRESS
-READY -> CANCELLED
-BACKLOG -> CANCELLED
-```
-
-Additional transitions may be introduced only through a versioned domain change.
-
-A task cannot become DONE unless:
-
-1. It has at least one linked Evidence record.
-2. At least one linked record has relationship type `COMPLETION_PROOF`.
-3. That Evidence record has verification status `VERIFIED`.
-4. The Evidence record belongs to the same project.
-5. The Evidence record has a verification method, verifier, and timestamp.
-6. The actor is authorized to update the task.
-7. The expected task version matches.
-
-For the first slice, the registered evidence is `USER_REPORTED`, not `VERIFIED`.
-
-Therefore, the test task remains IN_PROGRESS at the end of Conversation B.
-
-The A/B/C test must not falsely mark it DONE.
-
-A database trigger must enforce the completion-proof requirement during a transition to DONE.
-
-The trigger must run within the same transaction as the task update.
-
-Because all project writes acquire the project row lock first, evidence-link changes and task completion checks are serialized for that project.
+**NOT EXECUTED:** This SQL has not been run against PostgreSQL 16 or later. I am not claiming that it has passed syntax, migration, concurrency, or permission tests.
 
 ---
 
-# 9. Event Schema Versioning
+# 6. Canonical Event Representation
 
-## 9.1 Event Envelope
-
-Every event contains:
+The canonical event representation is:
 
 ```json
 {
-  "event_id": "uuid",
-  "project_id": "uuid",
+  "canonical_format": "pm-event-v1",
+  "event_id": "lowercase-uuid",
+  "project_id": "lowercase-uuid",
   "project_sequence": 1,
   "event_type": "PROJECT_CREATED",
   "event_schema_version": 1,
-  "aggregate_type": "project",
-  "aggregate_id": "uuid",
+  "aggregate_type": "PROJECT",
+  "aggregate_id": "lowercase-uuid",
   "aggregate_version": 1,
   "event_index": 1,
-  "actor_user_id": "uuid",
+  "actor_user_id": "lowercase-uuid",
   "session_id": null,
-  "payload": {},
-  "recorded_at": "2026-12-05T12:00:00Z",
-  "valid_time": "2026-12-05T12:00:00Z",
-  "previous_event_hash": null,
-  "event_hash": "sha256"
-}
-```
-
-## 9.2 Version Rules
-
-Every event type has a schema version.
-
-Example:
-
-```text
-TASK_CREATED v1
-TASK_STATUS_CHANGED v1
-DECISION_APPROVED v1
-```
-
-A schema change that alters the meaning or required structure of an event must increment the version.
-
-Old events must not be rewritten.
-
-## 9.3 Compatibility
-
-The event reader must:
-
-1. Identify event type.
-2. Identify event schema version.
-3. Load the matching validator.
-4. Validate the payload.
-5. Apply a deterministic upcaster if needed.
-6. Preserve the original stored event.
-7. Produce the current internal representation.
-
-An upcaster must not alter historical event bytes or hashes.
-
-Unknown event versions must result in:
-
-```text
-MEMORY_SCHEMA_UNSUPPORTED
-```
-
-The system must not silently skip an unknown event.
-
-## 9.4 Snapshot Versioning
-
-Snapshots also have a schema version.
-
-A snapshot may be migrated into a newer in-memory representation.
-
-The stored snapshot remains immutable.
-
-If a snapshot cannot be read safely, rebuild from a verified event history.
-
-If neither the snapshot nor event history can be validated, recovery must fail closed.
-
----
-
-# 10. Snapshot and Recovery Design
-
-## 10.1 Snapshot Meaning
-
-A snapshot is a deterministic representation of project state at one precise project memory sequence.
-
-Example:
-
-```json
-{
-  "snapshot_id": "uuid",
-  "project_id": "uuid",
-  "memory_sequence": 9,
-  "snapshot_schema_version": 1,
-  "state": {
-    "project": {},
-    "objectives": [],
-    "decisions": [],
-    "tasks": [],
-    "evidence": [],
-    "previous_sessions": [],
-    "active_sessions": []
+  "payload": {
+    "evidence_ids": []
   },
-  "state_sha256": "sha256"
+  "idempotency_key": "operation-key",
+  "correlation_id": "lowercase-uuid",
+  "recorded_at_utc": "2026-12-05T12:00:00.000000Z",
+  "valid_time_utc": null,
+  "previous_event_hash": null
 }
 ```
 
-## 10.2 Snapshot Watermark
+## 6.1 Hash calculation
 
-The snapshot's `memory_sequence` identifies the last event represented in the snapshot.
+The database uses PostgreSQL JSONB textual serialization for the canonical object.
 
-For a snapshot at sequence 9:
-
-```text
-Snapshot state includes all committed events <= 9.
-```
-
-No event after sequence 9 may be represented as if it were already included.
-
-## 10.3 Snapshot Creation Transaction
-
-All project writes lock the project row first.
-
-Session startup uses the same locking protocol.
-
-The transaction is:
-
-1. Begin transaction.
-2. Resolve and authorize authenticated user.
-3. Lock project row using `SELECT ... FOR UPDATE`.
-4. Validate project membership.
-5. Check idempotency key.
-6. Mark eligible stale sessions INTERRUPTED, if necessary, using their own event transitions.
-7. Allocate a new session ID.
-8. Insert the new session with `context_snapshot_id = NULL`.
-9. Allocate the next project sequence.
-10. Insert SESSION_STARTED event.
-11. Update the project sequence and latest event hash.
-12. Read project projections within the same transaction.
-13. Construct deterministic snapshot state.
-14. Insert the immutable snapshot using the new sequence.
-15. Update the session with the snapshot ID.
-16. Persist the idempotency result.
-17. Commit.
-
-The session, SESSION_STARTED event, snapshot, snapshot reference, project sequence, and idempotency result are atomic.
-
-There is no committed session that points to a missing snapshot.
-
-There is no committed SESSION_STARTED event without its corresponding session.
-
-There is no snapshot that claims an event sequence that was not committed with it.
-
-## 10.4 Snapshot Read Consistency
-
-The project row lock serializes all compliant project writes.
-
-The snapshot is created while the lock is held.
-
-Therefore, the projection state and project memory sequence are consistent at snapshot creation.
-
-The runtime database role must not permit direct application writes that bypass this transaction protocol.
-
-## 10.5 Recovery Procedure
-
-On every new session:
-
-1. Read the latest valid snapshot.
-2. Verify its hash.
-3. Verify that its watermark is not greater than the committed project sequence.
-4. Read events after the snapshot watermark.
-5. Verify sequence continuity.
-6. Verify event hash continuity.
-7. Validate event schemas.
-8. Replay events deterministically.
-9. Compare reconstructed state against current projections.
-10. Return CONTINUITY_ESTABLISHED only if validation succeeds.
-
-If any mandatory integrity check fails:
-
-```text
-continuity_status = RECOVERY_FAILED
-```
-
-The backend must not allow project writes.
-
----
-
-# 11. Project Memory Sequence
-
-## 11.1 Definition
-
-`projects.memory_sequence` is the authoritative monotonically increasing sequence for committed project events.
-
-It is not a count of tool calls.
-
-It is not a count of ChatGPT messages.
-
-It is not an aggregate version.
-
-Every committed event consumes exactly one project sequence.
-
-## 11.2 Operations That Increment Sequence
-
-The following operations increment the project memory sequence:
-
-- PROJECT_CREATED.
-- SESSION_STARTED.
-- SESSION_COMPLETED.
-- SESSION_INTERRUPTED.
-- OBJECTIVE_CREATED.
-- DECISION_PROPOSED.
-- DECISION_APPROVED.
-- TASK_CREATED.
-- TASK_STATUS_CHANGED.
-- EVIDENCE_REGISTERED.
-- Any future accepted state transition that appends a project event.
-
-## 11.3 Operations That Do Not Increment Sequence
-
-These operations do not increment the project sequence:
-
-- `pm_list_projects`.
-- `pm_get_profile`.
-- `pm_get_project_context`.
-- Tool discovery.
-- MCP initialization.
-- OAuth token validation.
-- Reading a snapshot.
-- Reading an event.
-- A failed write transaction.
-- A rejected stale write.
-- A rejected authorization request.
-- An idempotent retry returning a previous result.
-- A read-only integrity check.
-- A database health check.
-
-A successful idempotent retry does not create another event.
-
-## 11.4 Aggregate Version
-
-Aggregate version is separate from project sequence.
-
-Example:
-
-```text
-Task aggregate version 1:
-TASK_CREATED
-
-Task aggregate version 2:
-TASK_STATUS_CHANGED
-```
-
-A task version increases only when that task changes.
-
-A project sequence increases for every project event, regardless of aggregate.
-
-## 11.5 Event Index
-
-`event_index` supports multiple events for one aggregate version in one domain transition if needed in the future.
-
-For the first slice, each aggregate transition emits one event and uses:
-
-```text
-event_index = 1
-```
-
----
-
-# 12. Transaction and Idempotency Rules
-
-## 12.1 Universal Write Transaction
-
-Every project write follows this order:
-
-1. Validate OAuth token.
-2. Resolve authenticated application user.
-3. Validate tool input.
-4. Begin database transaction.
-5. Lock project row.
-6. Validate project membership and role.
-7. Validate session ownership and ACTIVE status.
-8. Look up idempotency record.
-9. Compare request hash.
-10. Validate context snapshot.
-11. Validate current project sequence.
-12. Validate expected aggregate version.
-13. Validate domain transition.
-14. Update projection.
-15. Allocate next project sequence.
-16. Insert immutable event.
-17. Insert explicit evidence relationships, if applicable.
-18. Update project sequence and latest event hash.
-19. Insert idempotency response.
-20. Commit.
-21. Return committed result.
-
-The actual SQL operation ordering may place the projection and event insertion in either order inside the transaction, provided all checks and constraints are satisfied before commit.
-
-No partial result may become visible.
-
-## 12.2 Project Lock
-
-Every write uses:
+The exact operation is:
 
 ```sql
-SELECT id, memory_sequence, last_event_hash
-FROM projects
-WHERE id = :project_id
-FOR UPDATE;
+digest(
+    convert_to(canonical_jsonb::text, 'UTF8'),
+    'sha256'
+)
 ```
 
-This serializes project writes.
+The result is stored as 32 raw bytes.
 
-It intentionally favors correctness over maximum write throughput.
+Hexadecimal is used only for display and interchange.
 
-## 12.3 Idempotency Scope
+## 6.2 Canonicalization rules
 
-The unique idempotency key is:
+- UUIDs are serialized in lowercase standard UUID format.
+- Integer values are JSON numbers.
+- JSON object keys are normalized by PostgreSQL JSONB serialization.
+- JSON strings use PostgreSQL JSON escaping.
+- Timestamps are converted to UTC.
+- Timestamp precision is six fractional digits.
+- Null values remain explicit null values.
+- `evidence_ids` is an array sorted by UUID.
+- The previous hash is represented as lowercase hexadecimal.
+- The canonical format version is included in the hashed content.
+
+## 6.3 What the hash does and does not guarantee
+
+It detects:
+
+- Accidental event modification.
+- Missing or reordered events.
+- Hash-chain discontinuity.
+- Payload changes.
+- Evidence-reference payload changes.
+
+It does not prove:
+
+- That the user statement was true.
+- That an external source was trustworthy.
+- That a privileged database administrator could not rewrite the entire database and recompute every hash.
+- That a compromised application did not submit false data.
+
+For stronger tamper evidence against database-owner compromise, a future version could anchor periodic project hashes in an independently controlled system. That is outside the first slice.
+
+---
+
+# 7. Corrected Transaction Protocols
+
+## 7.1 Common rules
+
+Every write operation must:
+
+- Authenticate the request before accessing project state.
+- Derive the application user from the validated OAuth identity.
+- Never accept a model-supplied user ID.
+- Use one database transaction.
+- Lock the project row before reading the current project sequence.
+- Check idempotency before stale-context rejection for an already committed operation.
+- Validate the current session for a new operation.
+- Validate role and domain rules.
+- Update the projection and append the event in the same transaction.
+- Persist the idempotency response in the same transaction.
+- Commit before returning success.
+
+The event trigger owns sequence allocation.
+
+The application must not update `projects.memory_sequence` or `projects.last_event_hash` directly.
+
+## 7.2 Universal transaction protocol for an existing project
 
 ```text
-authenticated_user_id
-+
-operation
-+
-idempotency_key
+1. Validate OAuth access token.
+2. Resolve issuer + subject to app_users.id.
+3. Validate input JSON Schema.
+4. BEGIN.
+5. SELECT project FOR UPDATE.
+6. Verify current project membership.
+7. Verify operation-level role authorization.
+8. Insert idempotency reservation ON CONFLICT DO NOTHING.
+9. If reservation already exists:
+      a. Read existing row.
+      b. Compare request hash.
+      c. If different, return IDEMPOTENCY_KEY_REUSED.
+      d. If same and complete, return original response.
+10. Validate session ownership and ACTIVE status.
+11. Validate session snapshot belongs to session and project.
+12. Validate expected_memory_sequence equals locked project sequence.
+13. Validate expected aggregate version.
+14. Validate domain transition.
+15. Update projection.
+16. Insert event with next project_sequence.
+17. Event trigger validates and calculates hash.
+18. Event AFTER trigger advances project sequence/hash.
+19. Insert event evidence references, if any.
+20. Update idempotency row with project_id, event_id, response_json.
+21. COMMIT.
+22. Return the committed response.
 ```
 
-The stored request hash is calculated from the canonical validated request, excluding volatile transport metadata.
+A deferred constraint failure at COMMIT aborts the entire transaction.
 
-The operation name is part of the key scope.
+No partial projection, event, sequence, snapshot, or idempotency result may survive.
 
-## 12.4 Idempotency Behavior
+## 7.3 Project creation
 
-| Condition | Required result |
-|---|---|
-| First request | Execute transaction |
-| Same key and same request hash | Return original stored response |
-| Same key and different request hash | IDEMPOTENCY_KEY_REUSED |
-| Retry after successful commit | Return original result |
-| Retry after rollback | Execute safely |
-| Timeout with unknown commit outcome | Resolve using same idempotency key |
-| Duplicate request while original is processing | Wait for lock or return retryable in-progress result |
-| Expired OAuth token | Reauthenticate before retry |
-| Replayed request by unauthorized user | Reject |
+Project creation has no existing project row to lock.
 
-The original idempotency result must be stored in the same transaction as the event and projection.
+Use a unique idempotency reservation:
 
-## 12.5 Idempotency for Every Write Tool
+1. Authenticate.
+2. Resolve user.
+3. Validate project input.
+4. BEGIN.
+5. Insert idempotency reservation.
+6. If conflict, wait and resolve the existing result.
+7. Insert project with `memory_sequence = 0`.
+8. Insert OWNER membership.
+9. Project registry trigger inserts PROJECT registry record.
+10. Insert PROJECT_CREATED event at sequence 1.
+11. Event triggers update project sequence and hash.
+12. Update idempotency reservation with project, event, response.
+13. COMMIT.
 
-| Tool | Idempotency requirement |
-|---|---|
-| `pm_create_project` | Required; user + operation + key |
-| `pm_start_session` | Required; retry returns the original session |
-| `pm_create_objective` | Required |
-| `pm_create_decision` | Required |
-| `pm_approve_decision` | Required |
-| `pm_create_task` | Required |
-| `pm_register_evidence` | Required |
-| `pm_update_task` | Required |
-| `pm_end_session` | Required |
+The deferred owner invariant validates the owner membership at commit.
 
-## 12.6 Ambiguous Commit
+## 7.4 Session start
 
-If the database connection fails during commit:
+1. Authenticate and resolve user.
+2. Validate project ID and idempotency key.
+3. BEGIN.
+4. Lock project row.
+5. Verify current membership.
+6. Check idempotency.
+7. If a completed duplicate exists, return the original session.
+8. Validate project recovery and event integrity.
+9. Create a new session ID.
+10. Set `start_memory_sequence = current_sequence + 1`.
+11. Insert session with temporary NULL snapshot reference.
+12. Session registry trigger inserts SESSION record.
+13. Insert SESSION_STARTED event at the expected next sequence.
+14. Event triggers advance project sequence and hash.
+15. Build deterministic project state under the same project lock.
+16. Insert snapshot at the new project sequence.
+17. Set snapshot event hash to the latest project event hash.
+18. Update session context snapshot reference.
+19. Complete idempotency reservation.
+20. COMMIT.
 
-1. Do not invent a successful result.
-2. Reconnect.
-3. Query the idempotency record.
-4. If the record exists and request hash matches, return its stored response.
-5. If it does not exist, the transaction did not commit and may be retried.
-6. If the database cannot establish the outcome, return `PERSISTENCE_OUTCOME_UNKNOWN`.
+The deferred session-snapshot trigger verifies the final session/snapshot relationship.
 
-Do not create a new idempotency key to retry an ambiguous operation.
+## 7.5 Objective creation
 
-## 12.7 Concurrency
+1. Authenticate.
+2. Lock project.
+3. Check membership and EDITOR-or-OWNER permission.
+4. Check idempotency.
+5. Validate session and snapshot ownership.
+6. Validate expected project sequence.
+7. Insert objective version 1.
+8. Registry trigger creates OBJECTIVE registry row.
+9. Insert OBJECTIVE_CREATED event, aggregate version 1.
+10. Complete idempotency result.
+11. Commit.
 
-The first slice uses:
+## 7.6 Decision proposal
 
-- Project row locking.
-- Project memory sequence comparison.
-- Aggregate version comparison.
-- Idempotency uniqueness.
+Same common protocol.
 
-A stale context returns:
+Additional requirements:
+
+- Status must be PROPOSED.
+- Version starts at 1.
+- `proposed_by` is the authenticated user.
+- Approval metadata must be NULL.
+- The event is DECISION_PROPOSED.
+
+## 7.7 Decision approval
+
+1. Authenticate.
+2. Lock project.
+3. Verify current OWNER role.
+4. Check idempotency.
+5. Validate active session.
+6. Validate expected project sequence.
+7. Lock decision row.
+8. Verify decision version.
+9. Verify decision status PROPOSED.
+10. Set APPROVED, authenticated approver, approval timestamp, version + 1.
+11. Insert DECISION_APPROVED event.
+12. Complete idempotency response.
+13. Commit.
+
+The database trigger independently verifies that the approver is an OWNER.
+
+## 7.8 Task creation
+
+1. Authenticate.
+2. Lock project.
+3. Verify membership and role.
+4. Check idempotency.
+5. Validate active session and snapshot.
+6. Validate expected project sequence.
+7. Verify objective belongs to the same project.
+8. Insert task.
+9. Registry trigger inserts TASK record.
+10. Insert TASK_CREATED event.
+11. Complete idempotency result.
+12. Commit.
+
+## 7.9 Evidence registration
+
+1. Authenticate.
+2. Lock project.
+3. Verify membership and role.
+4. Check idempotency.
+5. Validate active session and snapshot.
+6. Validate expected project sequence.
+7. Verify optional task belongs to the same project.
+8. Insert evidence as USER_REPORTED, UNVERIFIED, or UNAVAILABLE.
+9. Registry trigger inserts EVIDENCE record.
+10. Insert task-evidence link if supplied.
+11. Insert EVIDENCE_REGISTERED event.
+12. Include sorted `evidence_ids` in the event payload.
+13. Insert matching `event_evidence_refs`.
+14. Complete idempotency result.
+15. Commit.
+
+The deferred event-evidence trigger compares the payload and relational references.
+
+## 7.10 Task update
+
+1. Authenticate.
+2. Lock project.
+3. Verify membership and role.
+4. Check idempotency.
+5. Validate session.
+6. Validate expected project sequence.
+7. Lock task.
+8. Validate expected task version.
+9. Validate allowed transition.
+10. If target is DONE, validate verified completion proof.
+11. Update task and increment version.
+12. Insert TASK_STATUS_CHANGED event.
+13. Complete idempotency response.
+14. Commit.
+
+A stale sequence or stale task version returns a conflict and performs no mutation.
+
+## 7.11 Session end
+
+1. Authenticate.
+2. Lock project.
+3. Verify current membership.
+4. Check idempotency before ACTIVE-status validation.
+5. Validate session belongs to authenticated user and project.
+6. Validate expected project sequence.
+7. Verify session ACTIVE.
+8. Update session to COMPLETED and increment version.
+9. Set ended_at.
+10. Insert SESSION_COMPLETED event.
+11. Complete idempotency response.
+12. Commit.
+
+A retry with the same key returns the original result, even though the session is now COMPLETED.
+
+## 7.12 Concurrent duplicate requests
+
+Two requests with the same key and same request hash:
+
+- The first inserts the unique idempotency reservation.
+- The second waits on the unique constraint.
+- If the first commits, the second reads and returns the original result.
+- If the first rolls back, the second can acquire the reservation and execute.
+
+Two requests with the same key but different request hashes:
+
+- The first transaction wins the reservation.
+- The second returns IDEMPOTENCY_KEY_REUSED after the first transaction resolves.
+
+Two different writes with the same expected project sequence:
+
+- The project row lock serializes them.
+- The first commits.
+- The second observes a changed project sequence and returns STALE_CONTEXT.
+
+## 7.13 Ambiguous commit outcomes
+
+If the database connection fails during COMMIT:
+
+1. Do not report success.
+2. Do not generate a new idempotency key.
+3. Reconnect.
+4. Query the idempotency record using the original user, operation, and key.
+5. If it exists and the request hash matches, return the stored result.
+6. If it does not exist, retry the same operation with the same key.
+7. If the database cannot be reached, return PERSISTENCE_OUTCOME_UNKNOWN.
+
+The client must not automatically repeat a business action with a new key.
+
+---
+
+# 8. Complete MCP Contracts
+
+## 8.1 Contract conventions
+
+All tools require authenticated OAuth access.
+
+No tool accepts a user ID as input.
+
+The server resolves the authenticated user from the validated token.
+
+Every input object is strict:
+
+`additionalProperties: false`
+
+Every successful response is validated against its declared output schema.
+
+Errors are returned using the standard MCP tool error mechanism with a structured error object.
+
+The following schema registry is the authoritative contract definition for the first slice.
+
+## 8.2 Shared JSON Schema definitions
 
 ```json
 {
-  "error": {
-    "code": "STALE_CONTEXT",
-    "current_memory_sequence": 10,
-    "refresh_required": true
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "positiveVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 128
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "projectSession": {
+      "type": "object",
+      "properties": {
+        "project_id": { "$ref": "#/$defs/uuid" },
+        "session_id": { "$ref": "#/$defs/uuid" },
+        "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+        "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+        "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+        "correlation_id": { "$ref": "#/$defs/correlationId" }
+      },
+      "required": [
+        "project_id",
+        "session_id",
+        "expected_memory_sequence",
+        "context_snapshot_id",
+        "idempotency_key",
+        "correlation_id"
+      ],
+      "additionalProperties": false
+    },
+    "writeResult": {
+      "type": "object",
+      "properties": {
+        "success": { "const": true },
+        "project_id": { "$ref": "#/$defs/uuid" },
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "project_sequence": { "type": "integer", "minimum": 1 },
+        "aggregate_version": { "$ref": "#/$defs/positiveVersion" },
+        "idempotent_replay": { "type": "boolean" },
+        "persisted": { "const": true }
+      },
+      "required": [
+        "success",
+        "project_id",
+        "event_id",
+        "project_sequence",
+        "aggregate_version",
+        "idempotent_replay",
+        "persisted"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "success": { "const": false },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string" },
+            "message": { "type": "string" },
+            "correlation_id": { "$ref": "#/$defs/uuid" },
+            "retryable": { "type": "boolean" },
+            "current_memory_sequence": {
+              "type": ["integer", "null"],
+              "minimum": 0
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "correlation_id",
+            "retryable"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["success", "error"],
+      "additionalProperties": false
+    }
   }
 }
 ```
 
-The model must refresh context and reconsider the operation.
+The following schemas define the complete successful input and output shape for each tool. The common error schema applies to every tool.
 
-It must not automatically replay a stale business decision.
+## 8.3 Tool contract registry
+
+| Tool | Read/write | Required scope | Project role | Side effect | Sequence increment |
+|---|---|---|---|---|---:|
+| `pm_get_profile` | Read | `pm:read` | Authenticated user | None to project | No |
+| `pm_list_projects` | Read | `pm:read` | Member | None | No |
+| `pm_create_project` | Write | `pm:write` | Creates OWNER | Creates project | Yes |
+| `pm_start_session` | Write | `pm:write` | Member | Creates session and snapshot | Yes |
+| `pm_get_project_context` | Read | `pm:read` | Member with active session | None | No |
+| `pm_create_objective` | Write | `pm:write` | OWNER/EDITOR | Creates objective | Yes |
+| `pm_create_decision` | Write | `pm:write` | OWNER/EDITOR | Creates decision | Yes |
+| `pm_approve_decision` | Write | `pm:write` | OWNER only | Approves decision | Yes |
+| `pm_create_task` | Write | `pm:write` | OWNER/EDITOR | Creates task | Yes |
+| `pm_register_evidence` | Write | `pm:write` | OWNER/EDITOR | Creates evidence and optional link | Yes |
+| `pm_update_task` | Write | `pm:write` | OWNER/EDITOR | Changes task state | Yes |
+| `pm_end_session` | Write | `pm:write` | Session owner | Completes session | Yes |
+
+## 8.4 `pm_get_profile`
+
+**Description:** Return the authenticated user's backend identity status.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "authenticated": { "const": true },
+    "user_id": { "type": "string", "format": "uuid" },
+    "identity_status": { "const": "VALID" }
+  },
+  "required": ["authenticated", "user_id", "identity_status"],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Identity lookup only. Identity provisioning may create the user record if the authenticated OIDC identity has not been seen before.
+
+**Project sequence:** No increment.
+
+**Idempotency:** Not required.
+
+## 8.5 `pm_list_projects`
+
+**Description:** List projects accessible to the authenticated user.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": ["string", "null"],
+      "maxLength": 200
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 20
+    }
+  },
+  "required": ["limit"],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "project_id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "slug": { "type": "string" },
+          "status": { "enum": ["ACTIVE", "ARCHIVED"] },
+          "role": { "enum": ["OWNER", "EDITOR", "VIEWER"] },
+          "memory_sequence": { "type": "integer", "minimum": 0 }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "slug",
+          "status",
+          "role",
+          "memory_sequence"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["projects"],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** SELECT from projects and memberships.
+
+**Project sequence:** No increment.
+
+**Idempotency:** Not required.
+
+## 8.6 `pm_create_project`
+
+**Description:** Create a project and establish the authenticated user as its OWNER.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,79}$"
+    },
+    "description": {
+      "type": ["string", "null"],
+      "maxLength": 10000
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/idempotencyKey"
+    },
+    "correlation_id": {
+      "$ref": "#/$defs/correlationId"
+    }
+  },
+  "required": [
+    "name",
+    "slug",
+    "description",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "owner_user_id": { "$ref": "#/$defs/uuid" },
+    "role": { "const": "OWNER" },
+    "memory_sequence": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "owner_user_id",
+    "role",
+    "memory_sequence",
+    "event_id",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert project, OWNER membership, PROJECT_CREATED event, idempotency result.
+
+**Project sequence:** Increments to 1.
+
+**Idempotency:** Required.
+
+## 8.7 `pm_start_session`
+
+**Description:** Start a new independent backend session and recover project state.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "memory_sequence": { "type": "integer", "minimum": 1 },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "continuity_status": { "const": "CONTINUITY_ESTABLISHED" },
+    "integrity_status": { "const": "VALID" },
+    "project_context": {
+      "type": "object",
+      "properties": {
+        "objectives": { "type": "array", "items": { "type": "object" } },
+        "decisions": { "type": "array", "items": { "type": "object" } },
+        "tasks": { "type": "array", "items": { "type": "object" } },
+        "evidence": { "type": "array", "items": { "type": "object" } },
+        "previous_sessions": { "type": "array", "items": { "type": "object" } }
+      },
+      "required": [
+        "objectives",
+        "decisions",
+        "tasks",
+        "evidence",
+        "previous_sessions"
+      ],
+      "additionalProperties": false
+    },
+    "idempotent_replay": { "type": "boolean" }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "session_id",
+    "memory_sequence",
+    "context_snapshot_id",
+    "continuity_status",
+    "integrity_status",
+    "project_context",
+    "idempotent_replay"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert session, SESSION_STARTED event, snapshot, session snapshot reference, idempotency result.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required. Same key returns the same session and snapshot. A genuinely new conversation must generate a new key.
+
+## 8.8 `pm_get_project_context`
+
+**Description:** Read the latest project state and event history available to the active session.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "after_sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+    }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "context_snapshot_id",
+    "after_sequence",
+    "limit"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "current_memory_sequence": { "type": "integer", "minimum": 0 },
+    "integrity_status": { "enum": ["VALID", "FAILED"] },
+    "continuity_status": {
+      "enum": ["CONTINUITY_ESTABLISHED", "RECOVERY_FAILED"]
+    },
+    "objectives": { "type": "array", "items": { "type": "object" } },
+    "decisions": { "type": "array", "items": { "type": "object" } },
+    "tasks": { "type": "array", "items": { "type": "object" } },
+    "evidence": { "type": "array", "items": { "type": "object" } },
+    "recent_events": { "type": "array", "items": { "type": "object" } },
+    "previous_sessions": { "type": "array", "items": { "type": "object" } }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "current_memory_sequence",
+    "integrity_status",
+    "continuity_status",
+    "objectives",
+    "decisions",
+    "tasks",
+    "evidence",
+    "recent_events",
+    "previous_sessions"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** SELECT and integrity validation.
+
+**Project sequence:** No increment.
+
+**Idempotency:** Not required.
+
+## 8.9 `pm_create_objective`
+
+**Description:** Create an objective in the active project.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "description": { "type": ["string", "null"], "maxLength": 10000 },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "title",
+    "description",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "objective_id": { "$ref": "#/$defs/uuid" },
+    "status": { "const": "ACTIVE" },
+    "aggregate_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "objective_id",
+    "status",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert objective and OBJECTIVE_CREATED event.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.10 `pm_create_decision`
+
+**Description:** Create a PROPOSED decision. This tool cannot approve it.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "rationale": { "type": ["string", "null"], "maxLength": 10000 },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "title",
+    "rationale",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "decision_id": { "$ref": "#/$defs/uuid" },
+    "status": { "const": "PROPOSED" },
+    "aggregate_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "decision_id",
+    "status",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert decision and DECISION_PROPOSED event.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.11 `pm_approve_decision`
+
+**Description:** Explicitly approve a PROPOSED decision. Requires OWNER authorization and explicit user intent.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "decision_id": { "$ref": "#/$defs/uuid" },
+    "expected_version": { "$ref": "#/$defs/positiveVersion" },
+    "approval_note": { "type": ["string", "null"], "maxLength": 5000 },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "decision_id",
+    "expected_version",
+    "approval_note",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "decision_id": { "$ref": "#/$defs/uuid" },
+    "status": { "const": "APPROVED" },
+    "aggregate_version": { "const": 2 },
+    "approved_by": { "$ref": "#/$defs/uuid" },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "decision_id",
+    "status",
+    "aggregate_version",
+    "approved_by",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Update decision and append DECISION_APPROVED.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+**Authorization:** OWNER only.
+
+## 8.12 `pm_create_task`
+
+**Description:** Create a task linked to an objective in the same project.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "objective_id": { "$ref": "#/$defs/uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "description": { "type": ["string", "null"], "maxLength": 10000 },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "objective_id",
+    "title",
+    "description",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "task_id": { "$ref": "#/$defs/uuid" },
+    "status": { "const": "READY" },
+    "aggregate_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "task_id",
+    "status",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert task and TASK_CREATED event.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.13 `pm_register_evidence`
+
+**Description:** Register evidence and optionally link it to a task.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "evidence_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "source_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "source_ref": {
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+    },
+    "verification_status": {
+      "enum": ["USER_REPORTED", "UNVERIFIED", "UNAVAILABLE"]
+    },
+    "task_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "relationship_type": {
+      "enum": ["SUPPORTS", "COMPLETION_PROOF", "BLOCKER"]
+    },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "evidence_type",
+    "source_type",
+    "source_ref",
+    "description",
+    "verification_status",
+    "task_id",
+    "relationship_type",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "evidence_id": { "$ref": "#/$defs/uuid" },
+    "verification_status": {
+      "enum": ["USER_REPORTED", "UNVERIFIED", "UNAVAILABLE"]
+    },
+    "linked_task_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "aggregate_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "evidence_id",
+    "verification_status",
+    "linked_task_id",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Insert evidence, optional task-evidence relationship, EVIDENCE_REGISTERED event, and event-evidence reference.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.14 `pm_update_task`
+
+**Description:** Apply an allowed task status transition.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "task_id": { "$ref": "#/$defs/uuid" },
+    "expected_version": { "$ref": "#/$defs/positiveVersion" },
+    "new_status": {
+      "enum": [
+        "READY",
+        "IN_PROGRESS",
+        "BLOCKED",
+        "IN_REVIEW",
+        "DONE",
+        "CANCELLED"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000
+    },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "task_id",
+    "expected_version",
+    "new_status",
+    "reason",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "task_id": { "$ref": "#/$defs/uuid" },
+    "previous_status": { "type": "string" },
+    "new_status": { "type": "string" },
+    "aggregate_version": { "$ref": "#/$defs/positiveVersion" },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "task_id",
+    "previous_status",
+    "new_status",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Update task and append TASK_STATUS_CHANGED.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.15 `pm_end_session`
+
+**Description:** Complete the authenticated user's active backend session.
+
+**Input schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "expected_memory_sequence": { "$ref": "#/$defs/sequence" },
+    "context_snapshot_id": { "$ref": "#/$defs/uuid" },
+    "last_acknowledged_event_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "next_action": {
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "idempotency_key": { "$ref": "#/$defs/idempotencyKey" },
+    "correlation_id": { "$ref": "#/$defs/correlationId" }
+  },
+  "required": [
+    "project_id",
+    "session_id",
+    "expected_memory_sequence",
+    "context_snapshot_id",
+    "last_acknowledged_event_id",
+    "next_action",
+    "idempotency_key",
+    "correlation_id"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Output schema**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "success": { "const": true },
+    "project_id": { "$ref": "#/$defs/uuid" },
+    "session_id": { "$ref": "#/$defs/uuid" },
+    "status": { "const": "COMPLETED" },
+    "aggregate_version": { "$ref": "#/$defs/positiveVersion" },
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "project_sequence": { "type": "integer", "minimum": 1 },
+    "idempotent_replay": { "type": "boolean" },
+    "persisted": { "const": true }
+  },
+  "required": [
+    "success",
+    "project_id",
+    "session_id",
+    "status",
+    "aggregate_version",
+    "event_id",
+    "project_sequence",
+    "idempotent_replay",
+    "persisted"
+  ],
+  "additionalProperties": false
+}
+```
+
+**Database effects:** Update session and append SESSION_COMPLETED.
+
+**Project sequence:** Increments once.
+
+**Idempotency:** Required.
+
+## 8.16 Standard error codes
+
+| Code | HTTP-equivalent | Retryable | Meaning |
+|---|---:|---:|---|
+| UNAUTHENTICATED | 401 | No | Missing or invalid token |
+| TOKEN_EXPIRED | 401 | After reauth | Expired token |
+| ACCESS_DENIED | 403 | No | Insufficient permission |
+| PROJECT_NOT_FOUND | 404 | No | Project absent or inaccessible |
+| RECORD_NOT_FOUND | 404 | No | Record unavailable |
+| SESSION_NOT_FOUND | 404 | No | Session absent or not owned |
+| SESSION_NOT_ACTIVE | 409 | No | Session completed/interrupted |
+| STALE_CONTEXT | 409 | After refresh | Project sequence changed |
+| RECORD_VERSION_CONFLICT | 409 | After refresh | Aggregate version changed |
+| IDEMPOTENCY_KEY_REUSED | 409 | No | Same key, different request |
+| INVALID_STATE_TRANSITION | 409 | No | Transition is not allowed |
+| DECISION_NOT_PROPOSED | 409 | No | Decision cannot be approved |
+| TASK_COMPLETION_EVIDENCE_REQUIRED | 422 | After evidence | Missing verified proof |
+| CROSS_PROJECT_REFERENCE | 422 | No | Cross-project reference |
+| VALIDATION_ERROR | 422 | No | Invalid input |
+| RATE_LIMITED | 429 | Yes | Rate limit reached |
+| MEMORY_UNAVAILABLE | 503 | Yes | Memory backend unavailable |
+| PERSISTENCE_OUTCOME_UNKNOWN | 503 | Same key only | Commit outcome uncertain |
+| MEMORY_INTEGRITY_FAILURE | 503 | No automatic retry | Integrity validation failed |
+| MEMORY_SCHEMA_UNSUPPORTED | 503 | No automatic retry | Unknown event/snapshot version |
+| RECOVERY_FAILED | 503 | No write | Continuity not established |
+| INTERNAL | 500 | Depends | Unexpected error with correlation ID |
+
+An integrity failure must not be reported as a successful read or write.
 
 ---
 
-# 13. Evidence Model
+# 9. Revalidated A/B/C Sequence
 
-## 13.1 Evidence Record
+The canonical sequence is retained.
 
-Evidence contains:
+The correction is to make the snapshot watermark and current write sequence separate values.
 
-- Evidence ID.
-- Project ID.
-- Evidence type.
-- Source type.
-- Source reference.
-- Description.
-- Optional SHA-256.
-- Observation time.
-- Verification status.
-- Verification method.
-- Verifier.
-- Verification timestamp.
-- Registering user.
-
-## 13.2 Explicit Evidence Relationships
-
-Evidence must not be represented only as free text or JSON embedded in a task.
-
-The following relationships are required:
+## 9.1 Canonical identifiers
 
 ```text
-objective_evidence
-decision_evidence
-task_evidence
-event_evidence_refs
+Project: P1
+Authenticated owner: U1
+
+Conversation A session: SA
+Conversation B session: SB
+Conversation C session: SC
+
+Objective: O1
+Decision: D1
+Task: T1
+Evidence: E1
 ```
 
-Each junction table contains `project_id`.
+## 9.2 Complete event table
 
-Composite foreign keys enforce project isolation.
+| Sequence | Event type | Aggregate | Aggregate version | Event index | Session |
+|---:|---|---|---:|---:|---|
+| 1 | PROJECT_CREATED | P1 | 1 | 1 | NULL |
+| 2 | SESSION_STARTED | SA | 1 | 1 | SA |
+| 3 | OBJECTIVE_CREATED | O1 | 1 | 1 | SA |
+| 4 | DECISION_PROPOSED | D1 | 1 | 1 | SA |
+| 5 | DECISION_APPROVED | D1 | 2 | 1 | SA |
+| 6 | TASK_CREATED | T1 | 1 | 1 | SA |
+| 7 | EVIDENCE_REGISTERED | E1 | 1 | 1 | SA |
+| 8 | SESSION_COMPLETED | SA | 2 | 1 | SA |
+| 9 | SESSION_STARTED | SB | 1 | 1 | SB |
+| 10 | TASK_STATUS_CHANGED | T1 | 2 | 1 | SB |
+| 11 | SESSION_COMPLETED | SB | 2 | 1 | SB |
+| 12 | SESSION_STARTED | SC | 1 | 1 | SC |
 
-## 13.3 Evidence Registration
+## 9.3 Sequence checkpoints
 
-`pm_register_evidence` may register evidence as:
+| Checkpoint | Project sequence | Snapshot watermark | Session |
+|---|---:|---:|---|
+| Project created | 1 | — | — |
+| Conversation A starts | 2 | 2 | SA |
+| Conversation A ends | 8 | 2 | SA |
+| Conversation B starts | 9 | 9 | SB |
+| Conversation B updates task | 10 | 9 | SB |
+| Conversation B ends | 11 | 9 | SB |
+| Conversation C starts | 12 | 12 | SC |
 
-- USER_REPORTED.
-- UNVERIFIED.
-- UNAVAILABLE.
+The session-start snapshot is immutable.
 
-Only a real verification procedure may set VERIFIED.
+Therefore:
 
-For the first slice, no external file upload is required.
+- Session A retains snapshot watermark 2.
+- Session B retains snapshot watermark 9.
+- Session C retains snapshot watermark 12.
 
-The source reference may identify a test fixture.
+The expected project sequence is different from the immutable snapshot watermark after the session performs writes.
 
-## 13.4 Evidence Integrity
+## 9.4 Aggregate version checks
 
-If a file is introduced in a later version:
+| Aggregate | Event | Expected version |
+|---|---|---:|
+| Project P1 | PROJECT_CREATED | 1 |
+| Session SA | SESSION_STARTED | 1 |
+| Objective O1 | OBJECTIVE_CREATED | 1 |
+| Decision D1 | DECISION_PROPOSED | 1 |
+| Decision D1 | DECISION_APPROVED | 2 |
+| Task T1 | TASK_CREATED | 1 |
+| Evidence E1 | EVIDENCE_REGISTERED | 1 |
+| Session SA | SESSION_COMPLETED | 2 |
+| Session SB | SESSION_STARTED | 1 |
+| Task T1 | TASK_STATUS_CHANGED | 2 |
+| Session SB | SESSION_COMPLETED | 2 |
+| Session SC | SESSION_STARTED | 1 |
 
-- Calculate SHA-256 on the server.
-- Store the file in controlled object storage.
-- Keep the object identifier in the evidence record.
-- Verify the digest during retrieval.
-- Keep object storage outside the public source repository.
+## 9.5 Idempotency behavior
+
+| Operation | Key | Expected behavior |
+|---|---|---|
+| Create project | `project-create-A001` | First request creates P1 |
+| Start A | `session-start-A001` | Creates SA |
+| Create objective | `objective-create-A001` | Creates O1 |
+| Create decision | `decision-create-A001` | Creates D1 |
+| Approve decision | `decision-approve-A001` | Approves D1 once |
+| Create task | `task-create-A001` | Creates T1 |
+| Register evidence | `evidence-register-A001` | Creates E1 and link |
+| End A | `session-end-A001` | Completes SA |
+| Start B | `session-start-B001` | Creates SB |
+| Update task | `task-update-B001` | Changes T1 to IN_PROGRESS |
+| End B | `session-end-B001` | Completes SB |
+| Start C | `session-start-C001` | Creates SC |
+
+A retry with the same key must not create another event.
+
+## 9.6 Task state
+
+| Stage | Task status | Task version |
+|---|---|---:|
+| After A creates task | READY | 1 |
+| After B updates task | IN_PROGRESS | 2 |
+| After C starts | IN_PROGRESS | 2 |
+
+The evidence remains USER_REPORTED.
+
+The task must not become DONE.
+
+## 9.7 Event reference checks
+
+The task update at sequence 10 must contain:
+
+```json
+{
+  "task_id": "T1",
+  "previous_status": "READY",
+  "new_status": "IN_PROGRESS",
+  "actor_user_id": "U1",
+  "session_id": "SB",
+  "aggregate_version": 2,
+  "evidence_ids": []
+}
+```
+
+Conversation C must recover this event from the backend.
+
+It must not infer the transition from Conversation B's transcript.
+
+## 9.8 Final C assertions
+
+At the end of C initialization:
+
+```text
+projects.memory_sequence = 12
+
+Project = P1
+Owner = U1
+
+SA = COMPLETED
+SB = COMPLETED
+SC = ACTIVE
+
+O1 exists
+D1 = APPROVED
+T1 = IN_PROGRESS
+T1.version = 2
+E1 = USER_REPORTED
+
+Snapshot C watermark = 12
+```
+
+An optional `pm_end_session` for C creates sequence 13.
+
+Sequence 13 is not part of mandatory A/B/C recovery acceptance.
 
 ---
 
-# 14. Session Lifecycle
+# 10. Actual ChatGPT Integration Assessment
 
-## 14.1 Statuses
+## 10.1 MCP protocol requirements
 
-```text
-ACTIVE
-COMPLETED
-INTERRUPTED
-RECOVERY_REQUIRED
-```
+The protocol-level implementation must provide:
 
-## 14.2 Session Start
-
-A new conversation always calls `pm_start_session`.
-
-The backend creates a new session.
-
-The backend does not reuse the previous conversation's session.
-
-## 14.3 Session Completion
-
-`pm_end_session` records SESSION_COMPLETED.
-
-It does not erase the session.
-
-The completed session remains part of project history.
-
-## 14.4 Interrupted Session
-
-If a conversation disappears without ending the session:
-
-- The session remains ACTIVE until a recovery process identifies it as stale.
-- A configurable inactivity threshold may be used.
-- The first prototype may use a proposed two-hour threshold.
-- The threshold is a technical test parameter, not a production SLA.
-- The backend records SESSION_INTERRUPTED.
-- Uncommitted actions are not assumed to have happened.
-- The next session recovers only committed project state.
-
-## 14.5 Session Recovery Failure
-
-If session initialization cannot validate:
-
-- Project membership.
-- Snapshot.
-- Event chain.
-- Schema compatibility.
-- Projection consistency.
-
-Then:
-
-```text
-continuity_status = RECOVERY_FAILED
-```
-
-The plugin must not proceed with project writes.
-
-It must explain that continuity could not be established.
-
----
-
-# 15. MCP Server and Transport
-
-## 15.1 Endpoint
-
-Proposed endpoint:
-
-```text
-https://<approved-host>/mcp
-```
-
-Use Streamable HTTP.
-
-SSE may be supported only if a deployment or platform compatibility test demonstrates a requirement.
-
-The endpoint must support:
-
+- A reachable remote MCP endpoint.
 - MCP initialization.
 - Tool discovery.
 - Tool invocation.
-- Structured responses.
-- Authentication.
-- Authorization.
-- Stable error results.
-
-## 15.2 Tool Discovery
-
-The server must advertise every required tool with:
-
-- Stable tool name.
-- Description.
-- Input schema.
-- Output schema where supported.
-- Read/write annotation.
-- Security requirements.
-- Clear side-effect description.
-
-Tool definitions must not change incompatibly without an app refresh/review.
-
-## 15.3 MCP Server Instructions
-
-The server should publish operating instructions equivalent to:
-
-```text
-For every project-related request:
-
-1. Resolve the authenticated user.
-2. List accessible projects if the project is not known.
-3. Require explicit selection if multiple projects match.
-4. Start a new backend session.
-5. Validate recovered context.
-6. Do not use prior conversation history as authoritative memory.
-7. Do not invent IDs, versions, sequences, or snapshot references.
-8. Use the current session context for writes.
-9. Never claim persistence without a successful backend response.
-10. Stop project work if continuity or integrity fails.
-```
-
-The instructions improve tool selection.
-
-They do not replace backend enforcement.
-
-## 15.4 Actual ChatGPT Installation
-
-The implementation team must:
-
-1. Deploy the MCP server to a reachable HTTPS endpoint.
-2. Configure OAuth metadata.
-3. Configure the authorization server.
-4. Configure refresh-token support if required by the chosen OAuth provider.
-5. Connect the endpoint in ChatGPT's custom MCP App experience.
-6. Complete authentication.
-7. Allow ChatGPT to discover the tools.
-8. Review tool descriptions and schemas.
-9. Enable required read/write tools.
-10. Install the App.
-11. Start a new conversation.
-12. Select the App using `@`.
-13. Invoke read tools.
-14. Invoke write tools.
-15. Verify database changes independently.
-
-A successful local MCP Inspector test is not proof of ChatGPT integration.
-
----
-
-# 16. Complete MCP Tool Contracts
-
-All tool schemas use strict validation.
-
-No tool accepts a user ID supplied by the model.
-
-The server derives user identity from the authenticated OAuth token.
-
-## 16.1 Common Response Envelope
-
-Successful write operations return:
-
-```json
-{
-  "success": true,
-  "project_id": "uuid",
-  "event_id": "uuid",
-  "project_sequence": 3,
-  "aggregate_version": 1,
-  "context_snapshot_id": "uuid",
-  "idempotent_replay": false,
-  "persisted": true
-}
-```
-
-The exact fields relevant to an operation are included in its response.
-
-## 16.2 `pm_get_profile`
-
-Input:
-
-```json
-{}
-```
-
-Output:
-
-```json
-{
-  "user_id": "uuid",
-  "authenticated": true,
-  "identity_status": "VALID"
-}
-```
-
-No project sequence increment.
-
-## 16.3 `pm_list_projects`
-
-Input:
-
-```json
-{
-  "query": "AI Project Manager",
-  "limit": 20
-}
-```
-
-Output:
-
-```json
-{
-  "projects": [
-    {
-      "project_id": "uuid",
-      "name": "AI Project Manager",
-      "status": "ACTIVE",
-      "role": "OWNER",
-      "memory_sequence": 8
-    }
-  ]
-}
-```
-
-No project sequence increment.
-
-## 16.4 `pm_create_project`
-
-Input:
-
-```json
-{
-  "name": "AI Project Manager Test",
-  "slug": "ai-project-manager-test",
-  "description": "A/B/C acceptance project",
-  "idempotency_key": "project-create-A001"
-}
-```
-
-Output:
-
-```json
-{
-  "success": true,
-  "project_id": "uuid",
-  "owner_user_id": "uuid",
-  "role": "OWNER",
-  "memory_sequence": 1,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-The transaction creates:
-
-- Project.
-- Owner membership.
-- PROJECT_CREATED event.
-- Project sequence 1.
-- Idempotency result.
-
-## 16.5 `pm_start_session`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "idempotency_key": "session-start-A001"
-}
-```
-
-Output:
-
-```json
-{
-  "success": true,
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 2,
-  "context_snapshot_id": "uuid",
-  "continuity_status": "CONTINUITY_ESTABLISHED",
-  "integrity_status": "VALID",
-  "previous_sessions": [],
-  "project_context": {
-    "objectives": [],
-    "decisions": [],
-    "tasks": [],
-    "evidence": []
-  },
-  "last_verified_event_id": "uuid-or-null",
-  "next_action": "Create the first project objective"
-}
-```
-
-This operation increments the project sequence because it appends SESSION_STARTED.
-
-A retry with the same idempotency key returns the original session and snapshot.
-
-A new conversation must use a new idempotency key.
-
-## 16.6 Common Write Envelope
-
-Every post-session write includes:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 2,
-  "context_snapshot_id": "uuid",
-  "idempotency_key": "unique-operation-key",
-  "correlation_id": "uuid"
-}
-```
-
-Updates additionally include:
-
-```json
-{
-  "record_id": "uuid",
-  "expected_version": 1
-}
-```
-
-The backend verifies all values.
-
-## 16.7 `pm_get_project_context`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "context_snapshot_id": "uuid",
-  "after_sequence": 0,
-  "limit": 100
-}
-```
-
-Output:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "current_memory_sequence": 8,
-  "integrity_status": "VALID",
-  "continuity_status": "CONTINUITY_ESTABLISHED",
-  "objectives": [],
-  "decisions": [],
-  "tasks": [],
-  "evidence": [],
-  "recent_events": [],
-  "previous_sessions": [],
-  "last_verified_action": "Evidence registered",
-  "next_action": "Continue the READY task"
-}
-```
-
-This is read-only.
-
-It does not increment the project sequence.
-
-## 16.8 `pm_create_objective`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 2,
-  "context_snapshot_id": "uuid",
-  "title": "Deliver the first working vertical slice",
-  "description": "Prove independent project recovery",
-  "idempotency_key": "objective-create-A001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "objective_id": "uuid",
-  "status": "ACTIVE",
-  "version": 1,
-  "memory_sequence": 3,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-## 16.9 `pm_create_decision`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 3,
-  "context_snapshot_id": "uuid",
-  "title": "Use PostgreSQL in the isolated prototype",
-  "rationale": "Test transactional persistence",
-  "idempotency_key": "decision-create-A001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "decision_id": "uuid",
-  "status": "PROPOSED",
-  "version": 1,
-  "memory_sequence": 4,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-This is test data only.
-
-It does not approve DEC-02.
-
-## 16.10 `pm_approve_decision`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 4,
-  "context_snapshot_id": "uuid",
-  "decision_id": "uuid",
-  "expected_version": 1,
-  "approval_note": "Explicitly approved for the test project",
-  "idempotency_key": "decision-approve-A001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "decision_id": "uuid",
-  "status": "APPROVED",
-  "version": 2,
-  "approved_by": "authenticated-user-uuid",
-  "memory_sequence": 5,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-The user must explicitly authorize this action.
-
-## 16.11 `pm_create_task`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 5,
-  "context_snapshot_id": "uuid",
-  "objective_id": "uuid",
-  "title": "Implement the first memory recovery API",
-  "description": "Create the backend recovery operation",
-  "status": "READY",
-  "idempotency_key": "task-create-A001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "task_id": "uuid",
-  "status": "READY",
-  "version": 1,
-  "memory_sequence": 6,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-## 16.12 `pm_register_evidence`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 6,
-  "context_snapshot_id": "uuid",
-  "evidence_type": "DOCUMENT",
-  "source_type": "USER_PROVIDED",
-  "source_ref": "test-fixture://conversation-a/evidence-001",
-  "description": "Test evidence for TASK-001",
-  "verification_status": "USER_REPORTED",
-  "task_id": "uuid",
-  "relationship_type": "COMPLETION_PROOF",
-  "idempotency_key": "evidence-register-A001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "evidence_id": "uuid",
-  "verification_status": "USER_REPORTED",
-  "linked_task_id": "uuid",
-  "memory_sequence": 7,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-The Evidence and task link are created in the same transaction.
-
-The evidence is not VERIFIED.
-
-## 16.13 `pm_update_task`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 9,
-  "context_snapshot_id": "uuid",
-  "task_id": "uuid",
-  "expected_version": 1,
-  "new_status": "IN_PROGRESS",
-  "reason": "Authorized continuation in Conversation B",
-  "idempotency_key": "task-update-B001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "task_id": "uuid",
-  "previous_status": "READY",
-  "new_status": "IN_PROGRESS",
-  "version": 2,
-  "memory_sequence": 10,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-## 16.14 `pm_end_session`
-
-Input:
-
-```json
-{
-  "project_id": "uuid",
-  "session_id": "uuid",
-  "memory_sequence": 10,
-  "context_snapshot_id": "uuid",
-  "status": "COMPLETED",
-  "last_verified_event_id": "uuid",
-  "next_action": "Continue TASK-001",
-  "idempotency_key": "session-end-B001",
-  "correlation_id": "uuid"
-}
-```
-
-Output:
-
-```json
-{
-  "session_id": "uuid",
-  "status": "COMPLETED",
-  "memory_sequence": 11,
-  "event_id": "uuid",
-  "persisted": true
-}
-```
-
-A session cannot be completed twice.
-
-A retry returns the original result.
-
----
-
-# 17. Error Contracts
-
-All errors must contain a stable machine-readable code.
-
-| Code | HTTP-equivalent status | Meaning |
-|---|---:|---|
-| UNAUTHENTICATED | 401 | Missing or invalid token |
-| TOKEN_EXPIRED | 401 | Token expired |
-| ACCESS_DENIED | 403 | Insufficient permission |
-| PROJECT_NOT_FOUND | 404 | Project not accessible |
-| RECORD_NOT_FOUND | 404 | Record does not exist |
-| SESSION_NOT_FOUND | 404 | Session does not exist |
-| SESSION_NOT_ACTIVE | 409 | Session cannot be used |
-| STALE_CONTEXT | 409 | Project sequence changed |
-| RECORD_VERSION_CONFLICT | 409 | Aggregate version changed |
-| IDEMPOTENCY_KEY_REUSED | 409 | Key reused with a different request |
-| INVALID_STATE_TRANSITION | 409 | Invalid domain transition |
-| DECISION_NOT_PROPOSED | 409 | Decision cannot be approved |
-| TASK_COMPLETION_EVIDENCE_REQUIRED | 409 | No valid completion proof |
-| CROSS_PROJECT_REFERENCE | 422 | Referenced record belongs to another project |
-| VALIDATION_ERROR | 422 | Invalid input |
-| MEMORY_UNAVAILABLE | 503 | Memory backend unavailable |
-| PERSISTENCE_OUTCOME_UNKNOWN | 503 | Commit outcome unknown |
-| MEMORY_INTEGRITY_FAILURE | 500 | Event/snapshot integrity failure |
-| MEMORY_SCHEMA_UNSUPPORTED | 500 | Unsupported event or snapshot version |
-| RECOVERY_FAILED | 503 | Project recovery cannot be established |
-
-Example:
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "STALE_CONTEXT",
-    "message": "Project state changed after this context was retrieved.",
-    "current_memory_sequence": 10,
-    "refresh_required": true
-  }
-}
-```
-
-## 17.1 Authentication Expiry
-
-When OAuth expires:
-
-1. Reject the operation.
-2. Do not mutate project state.
-3. Return UNAUTHENTICATED or TOKEN_EXPIRED.
-4. Require the ChatGPT App to complete reauthentication.
-5. Retry using the original idempotency key.
-6. Return the original committed result if the first attempt succeeded.
-
-## 17.2 Memory Unavailable
-
-If PostgreSQL or Memory Service is unavailable:
-
-- No project write may proceed.
-- The plugin must not claim persistence.
-- The plugin must not use guessed or cached context for a new write.
-- Return MEMORY_UNAVAILABLE.
-
-## 17.3 Recovery Failure
-
-If recovery cannot validate the snapshot and event history:
-
-- Do not establish continuity.
-- Do not permit writes.
-- Return RECOVERY_FAILED.
-- Preserve the available diagnostic evidence.
-- Require an authorized recovery procedure.
-
----
-
-# 18. Exact A → B → C Sequence
-
-This section defines the canonical acceptance scenario.
-
-Use symbolic UUIDs in the following examples.
-
-```text
-Project:
-P1
-
-Owner:
-U1
-
-Conversation A:
-SA
-
-Conversation B:
-SB
-
-Conversation C:
-SC
-```
-
-## 18.1 Complete Event Sequence
-
-| Sequence | Event | Aggregate | Aggregate version | Conversation |
-|---:|---|---|---:|---|
-| 1 | PROJECT_CREATED | project P1 | 1 | Bootstrap |
-| 2 | SESSION_STARTED | session SA | 1 | A |
-| 3 | OBJECTIVE_CREATED | objective O1 | 1 | A |
-| 4 | DECISION_PROPOSED | decision D1 | 1 | A |
-| 5 | DECISION_APPROVED | decision D1 | 2 | A |
-| 6 | TASK_CREATED | task T1 | 1 | A |
-| 7 | EVIDENCE_REGISTERED | evidence E1 | 1 | A |
-| 8 | SESSION_COMPLETED | session SA | 2 | A |
-| 9 | SESSION_STARTED | session SB | 1 | B |
-| 10 | TASK_STATUS_CHANGED | task T1 | 2 | B |
-| 11 | SESSION_COMPLETED | session SB | 2 | B |
-| 12 | SESSION_STARTED | session SC | 1 | C |
-
-Final expected project sequence after Conversation C initialization:
-
-```text
-memory_sequence = 12
-```
-
-Snapshots:
-
-| Conversation | Snapshot watermark |
-|---|---:|
-| A | 2 |
-| B | 9 |
-| C | 12 |
-
-## 18.2 Conversation A
-
-### A1 — Create project
-
-Call:
-
-`pm_create_project`
-
-Result:
-
-```text
-project_id = P1
-memory_sequence = 1
-event = PROJECT_CREATED
-```
-
-### A2 — Start session
-
-Call:
-
-`pm_start_session`
-
-Result:
-
-```text
-session_id = SA
-memory_sequence = 2
-event = SESSION_STARTED
-snapshot watermark = 2
-```
-
-### A3 — Create objective
-
-Call:
-
-`pm_create_objective`
-
-Result:
-
-```text
-objective_id = O1
-objective_version = 1
-memory_sequence = 3
-event = OBJECTIVE_CREATED
-```
-
-### A4 — Propose decision
-
-Call:
-
-`pm_create_decision`
-
-Result:
-
-```text
-decision_id = D1
-decision_version = 1
-status = PROPOSED
-memory_sequence = 4
-event = DECISION_PROPOSED
-```
-
-### A5 — Explicitly approve decision
-
-The user explicitly authorizes approval.
-
-Call:
-
-`pm_approve_decision`
-
-Result:
-
-```text
-decision_id = D1
-decision_version = 2
-status = APPROVED
-memory_sequence = 5
-event = DECISION_APPROVED
-```
-
-### A6 — Create task
-
-Call:
-
-`pm_create_task`
-
-Result:
-
-```text
-task_id = T1
-task_version = 1
-status = READY
-memory_sequence = 6
-event = TASK_CREATED
-```
-
-### A7 — Register evidence
-
-Call:
-
-`pm_register_evidence`
-
-Result:
-
-```text
-evidence_id = E1
-verification_status = USER_REPORTED
-task link = T1
-memory_sequence = 7
-event = EVIDENCE_REGISTERED
-```
-
-### A8 — Complete Conversation A session
-
-Call:
-
-`pm_end_session`
-
-Result:
-
-```text
-session_id = SA
-status = COMPLETED
-memory_sequence = 8
-event = SESSION_COMPLETED
-```
-
-Conversation A is complete.
-
-Its records and events must be independently queryable from PostgreSQL.
-
-## 18.3 Conversation B
-
-Conversation B must be opened as a genuinely independent new ChatGPT conversation.
-
-Do not paste Conversation A's transcript.
-
-Do not paste Conversation A's summary.
-
-Do not manually provide its objective, decision, task, or evidence information.
-
-### B1 — Authenticate
-
-The ChatGPT App must authenticate the same user identity:
-
-```text
-issuer = same issuer
-subject = same subject
-internal user = U1
-```
-
-### B2 — Resolve project
-
-Call:
-
-`pm_list_projects`
-
-The backend returns P1.
-
-The user selects P1 if selection is necessary.
-
-### B3 — Start new session
-
-Call:
-
-`pm_start_session`
-
-Result:
-
-```text
-project_id = P1
-session_id = SB
-memory_sequence = 9
-event = SESSION_STARTED
-snapshot watermark = 9
-```
-
-The backend must recover:
-
-```text
-Objective O1
-Decision D1 = APPROVED
-Task T1 = READY
-Evidence E1 = USER_REPORTED
-Previous session SA = COMPLETED
-```
-
-The new session ID must differ from SA.
-
-### B4 — Verify previous state
-
-Call:
-
-`pm_get_project_context`
-
-The backend must return the actual persisted records.
-
-The model must not answer from guessed conversation memory.
-
-### B5 — Update task
-
-The user authorizes the task transition.
-
-Call:
-
-`pm_update_task`
-
-Input:
-
-```text
-task_id = T1
-expected_version = 1
-new_status = IN_PROGRESS
-memory_sequence = 9
-session_id = SB
-```
-
-Result:
-
-```text
-task_version = 2
-status = IN_PROGRESS
-memory_sequence = 10
-event = TASK_STATUS_CHANGED
-```
-
-### B6 — End Conversation B
-
-Call:
-
-`pm_end_session`
-
-Result:
-
-```text
-session_id = SB
-status = COMPLETED
-memory_sequence = 11
-event = SESSION_COMPLETED
-```
-
-## 18.4 Conversation C
-
-Conversation C must also be a genuinely independent new ChatGPT conversation.
-
-No transcript or summary from A or B may be supplied.
-
-### C1 — Authenticate
-
-The same OAuth identity must resolve to U1.
-
-### C2 — Resolve project
-
-Call:
-
-`pm_list_projects`
-
-Select P1.
-
-### C3 — Start new session
-
-Call:
-
-`pm_start_session`
-
-Result:
-
-```text
-project_id = P1
-session_id = SC
-memory_sequence = 12
-event = SESSION_STARTED
-snapshot watermark = 12
-```
-
-The backend must recover:
-
-```text
-Objective O1
-Decision D1 = APPROVED
-Task T1 = IN_PROGRESS
-Evidence E1 = USER_REPORTED
-Session SA = COMPLETED
-Session SB = COMPLETED
-```
-
-### C4 — Verify B's update
-
-Call:
-
-`pm_get_project_context`
-
-The response must include the event:
-
-```text
-sequence = 10
-event_type = TASK_STATUS_CHANGED
-aggregate_id = T1
-aggregate_version = 2
-previous_status = READY
-new_status = IN_PROGRESS
-actor_user_id = U1
-session_id = SB
-```
-
-The event must prove that Conversation B made the update.
-
-Conversation C must not infer this from a natural-language summary.
-
-### C5 — Optional completion of C
-
-If the test operator wants to close Conversation C, call `pm_end_session`.
-
-That creates:
-
-```text
-sequence = 13
-event = SESSION_COMPLETED
-```
-
-The mandatory A/B/C recovery assertion is already satisfied at sequence 12.
-
----
-
-# 19. Repository Structure
-
-The following is the complete proposed first-slice repository structure.
-
-No files are created by this specification.
-
-```text
-AI-AGENT/
-│
-├── README.md
-├── package.json
-├── package-lock.json
-├── tsconfig.json
-├── eslint.config.js
-├── .gitignore
-├── .env.example
-├── Dockerfile
-├── compose.yaml
-│
-├── src/
-│   │
-│   ├── server.ts
-│   ├── app.ts
-│   ├── config.ts
-│   │
-│   ├── auth/
-│   │   ├── oidc.ts
-│   │   ├── token-validator.ts
-│   │   ├── identity-resolver.ts
-│   │   └── authorization.ts
-│   │
-│   ├── mcp/
-│   │   ├── server.ts
-│   │   ├── transport.ts
-│   │   ├── tool-registry.ts
-│   │   ├── tool-instructions.ts
-│   │   └── tools/
-│   │       ├── profile.ts
-│   │       ├── projects.ts
-│   │       ├── sessions.ts
-│   │       ├── context.ts
-│   │       ├── objectives.ts
-│   │       ├── decisions.ts
-│   │       ├── tasks.ts
-│   │       └── evidence.ts
-│   │
-│   ├── domain/
-│   │   ├── project-service.ts
-│   │   ├── session-service.ts
-│   │   ├── objective-service.ts
-│   │   ├── decision-service.ts
-│   │   ├── task-service.ts
-│   │   ├── evidence-service.ts
-│   │   ├── transition-rules.ts
-│   │   └── domain-errors.ts
-│   │
-│   ├── memory/
-│   │   ├── event-writer.ts
-│   │   ├── event-reader.ts
-│   │   ├── event-hasher.ts
-│   │   ├── event-schemas.ts
-│   │   ├── snapshot-service.ts
-│   │   ├── snapshot-validator.ts
-│   │   ├── replay-service.ts
-│   │   ├── integrity-service.ts
-│   │   └── recovery-service.ts
-│   │
-│   ├── db/
-│   │   ├── pool.ts
-│   │   ├── transaction.ts
-│   │   ├── migrations/
-│   │   │   └── 0001_initial_schema.sql
-│   │   └── repositories/
-│   │       ├── users.repository.ts
-│   │       ├── projects.repository.ts
-│   │       ├── members.repository.ts
-│   │       ├── sessions.repository.ts
-│   │       ├── objectives.repository.ts
-│   │       ├── decisions.repository.ts
-│   │       ├── tasks.repository.ts
-│   │       ├── evidence.repository.ts
-│   │       ├── events.repository.ts
-│   │       ├── snapshots.repository.ts
-│   │       └── idempotency.repository.ts
-│   │
-│   ├── contracts/
-│   │   ├── common.ts
-│   │   ├── project.ts
-│   │   ├── session.ts
-│   │   ├── objective.ts
-│   │   ├── decision.ts
-│   │   ├── task.ts
-│   │   ├── evidence.ts
-│   │   ├── event.ts
-│   │   └── mcp-tools.ts
-│   │
-│   └── observability/
-│       ├── logger.ts
-│       ├── metrics.ts
-│       ├── tracing.ts
-│       └── audit.ts
-│
-├── tests/
-│   │
-│   ├── unit/
-│   │   ├── transition-rules.test.ts
-│   │   ├── event-schemas.test.ts
-│   │   ├── event-hasher.test.ts
-│   │   ├── snapshot-validator.test.ts
-│   │   └── authorization.test.ts
-│   │
-│   ├── database/
-│   │   ├── schema-integrity.test.ts
-│   │   ├── project-isolation.test.ts
-│   │   ├── event-immutability.test.ts
-│   │   ├── snapshot-consistency.test.ts
-│   │   └── evidence-constraints.test.ts
-│   │
-│   ├── integration/
-│   │   ├── project-creation.test.ts
-│   │   ├── session-lifecycle.test.ts
-│   │   ├── decision-approval.test.ts
-│   │   ├── task-lifecycle.test.ts
-│   │   ├── evidence-registration.test.ts
-│   │   ├── idempotency.test.ts
-│   │   ├── concurrency.test.ts
-│   │   └── recovery.test.ts
-│   │
-│   ├── security/
-│   │   ├── oauth-validation.test.ts
-│   │   ├── role-enforcement.test.ts
-│   │   ├── session-ownership.test.ts
-│   │   ├── cross-project-access.test.ts
-│   │   └── replay-protection.test.ts
-│   │
-│   ├── contract/
-│   │   ├── mcp-discovery.test.ts
-│   │   ├── mcp-input-schemas.test.ts
-│   │   ├── mcp-output-schemas.test.ts
-│   │   └── mcp-errors.test.ts
-│   │
-│   └── e2e/
-│       ├── simulated-a-b-c.test.ts
-│       ├── actual-chatgpt-a.md
-│       ├── actual-chatgpt-b.md
-│       └── actual-chatgpt-c.md
-│
-└── docs/
-    ├── architecture.md
-    ├── database-design.md
-    ├── mcp-integration.md
-    ├── security-model.md
-    ├── operations.md
-    ├── acceptance-test.md
-    └── adr/
-        ├── 0001-modular-monolith.md
-        ├── 0002-project-event-sequence.md
-        └── 0003-session-recovery.md
-```
-
-## 19.1 File Responsibilities
-
-| File/module | Responsibility |
-|---|---|
-| `server.ts` | Process entry point and graceful shutdown |
-| `app.ts` | Construct and wire application dependencies |
-| `config.ts` | Validate environment configuration |
-| `oidc.ts` | OIDC discovery and authorization metadata |
-| `token-validator.ts` | Verify access tokens |
-| `identity-resolver.ts` | Map issuer/subject to internal user |
-| `authorization.ts` | Enforce scopes and project roles |
-| `mcp/server.ts` | Initialize MCP server |
-| `transport.ts` | Streamable HTTP transport |
-| `tool-registry.ts` | Register tools |
-| `tool-instructions.ts` | Publish safe operating instructions |
-| `tools/*` | Validate MCP inputs and invoke domain services |
-| `project-service.ts` | Project creation and membership |
-| `session-service.ts` | Session start, completion and interruption |
-| `objective-service.ts` | Objective transitions |
-| `decision-service.ts` | Decision proposal and approval |
-| `task-service.ts` | Task transitions and completion rules |
-| `evidence-service.ts` | Evidence registration and linking |
-| `transition-rules.ts` | Pure domain transition validation |
-| `event-writer.ts` | Atomic event append |
-| `event-reader.ts` | Event retrieval |
-| `event-hasher.ts` | Canonical event hashing |
-| `event-schemas.ts` | Versioned event validation |
-| `snapshot-service.ts` | Snapshot creation |
-| `snapshot-validator.ts` | Snapshot integrity validation |
-| `replay-service.ts` | Deterministic event replay |
-| `integrity-service.ts` | Chain and projection checks |
-| `recovery-service.ts` | New-session context recovery |
-| `pool.ts` | PostgreSQL connection pool |
-| `transaction.ts` | Transaction and project-lock helper |
-| `repositories/*` | Parameterized persistence operations |
-| `contracts/*` | Shared typed schemas |
-| `logger.ts` | Structured logs |
-| `metrics.ts` | Operational metrics |
-| `tracing.ts` | Request and transaction tracing |
-| `audit.ts` | Security and action audit records |
-| `tests/unit/*` | Isolated domain tests |
-| `tests/database/*` | Real database constraint tests |
-| `tests/integration/*` | Multi-component transaction tests |
-| `tests/security/*` | Identity and authorization tests |
-| `tests/contract/*` | MCP protocol and schema tests |
-| `tests/e2e/simulated-a-b-c.test.ts` | Simulated backend continuity |
-| `tests/e2e/actual-chatgpt-*` | Human-observed actual ChatGPT test records |
-| `docs/*` | Operational and architectural documentation |
-
-## 19.2 Dependency Boundaries
-
-Allowed dependency direction:
-
-```text
-MCP tools
-   |
-   v
-Domain services
-   |
-   +------> Memory services
-   |
-   +------> Repository interfaces
-                 |
-                 v
-            PostgreSQL
-```
-
-Authentication is a cross-cutting infrastructure dependency.
-
-The domain layer must not import MCP SDK types.
-
-The memory layer must not import ChatGPT-specific types.
-
-Database repositories must not make authorization decisions independently of the domain service.
-
-MCP tools must not execute SQL directly.
-
-The domain layer must not depend on ChatGPT conversation history.
-
-The memory service must remain reusable by future interfaces.
-
----
-
-# 20. Implementation Sequence
-
-Implementation must follow this order.
-
-## Step 1 — Database and Backend Foundation
-
-Deliver:
-
-- Project configuration.
-- PostgreSQL connection.
-- Migration runner.
-- Initial migration.
-- Database runtime role.
-- Project repository.
-- User repository.
-- Membership repository.
-- Transaction helper.
-- Health endpoint.
-
-Acceptance:
-
-- Migration applies cleanly.
-- Owner membership invariant works.
-- Project isolation constraints work.
-- Runtime role cannot modify immutable events.
-- Database integration tests pass.
-
-## Step 2 — Memory Read/Write API
-
-Deliver:
-
-- Event writer.
-- Event reader.
-- Hash chain.
-- Snapshot service.
-- Replay service.
-- Integrity validation.
-- Idempotency repository.
-- Recovery service.
-
-Acceptance:
-
-- Event and projection update are atomic.
-- Sequence allocation is correct.
-- Snapshot watermark is consistent.
-- Replay reproduces projection state.
-- Idempotent retries do not duplicate events.
-
-## Step 3 — Project Management Domain
-
-Deliver:
-
-- Project creation.
-- Objective creation.
-- Decision proposal.
-- Decision approval.
-- Task creation.
-- Task update.
-- Evidence registration.
-- Explicit evidence linking.
-- Task completion guard.
-
-Acceptance:
-
-- Domain rules pass.
-- Role restrictions pass.
-- Version checks pass.
-- Cross-project references fail.
-
-## Step 4 — MCP Integration
-
-Deliver:
-
-- MCP server.
-- Streamable HTTP endpoint.
-- Tool registry.
-- Tool schemas.
-- OAuth resource protection.
-- Authentication middleware.
+- Strict input schemas.
+- Declared output schemas.
 - Structured error responses.
+- OAuth authorization.
+- Backend authorization.
+- Read and write tool handling.
 
-Acceptance:
+A successful MCP Inspector session proves protocol behavior against the test server.
 
-- MCP Inspector initializes.
-- Tool discovery succeeds.
-- Read and write contracts validate.
-- Authentication is enforced.
-- Unauthorized operations fail.
+It does not prove that ChatGPT can connect to it.
 
-## Step 5 — Mandatory Session Recovery
+## 10.2 OpenAI platform capabilities
 
-Deliver:
+Current OpenAI documentation states that custom MCP server connections and full MCP support, including write/modify actions, are available for ChatGPT Business and Enterprise/Edu on web.
 
-- Session start.
-- Snapshot creation.
-- Previous-session retrieval.
-- Event replay.
-- Recovery validation.
-- Interrupted-session handling.
+The documentation states that Pro users currently have read/fetch permissions rather than full MCP write capability.
 
-Acceptance:
+Free is not listed as a plan with full custom MCP write support.
 
-- Every new session receives a new ID.
-- Project identity remains stable.
-- Recovery uses database state.
-- Integrity failure blocks writes.
+Business workspace custom MCP app creation and publishing is controlled by workspace admins and owners.
 
-## Step 6 — Simulated A/B/C Acceptance
+Enterprise/Edu supports additional RBAC controls.
 
-Deliver:
+The platform may ask for confirmation before write actions, depending on app permissions and action context.
 
-- Automated simulated A/B/C test.
-- Database evidence.
-- Event sequence assertions.
-- Idempotency assertions.
-- Concurrency assertions.
+These confirmations do not replace backend authorization.
 
-Acceptance:
+## 10.3 Target account entitlement
 
-- Simulated A/B/C passes.
-- It is explicitly reported as simulated backend continuity, not ChatGPT integration.
+The available account context identifies the current ChatGPT plan as Free.
 
-## Step 7 — Deployment and Actual ChatGPT Installation
+The current OpenAI documentation does not establish full custom MCP write access for Free.
 
-Deliver:
+Therefore:
 
-- HTTPS deployment.
-- OAuth provider configuration.
-- MCP App connection.
-- Tool discovery.
-- Installation.
-- Actual A/B/C conversations.
+**Target account write access: NOT VERIFIED; documented entitlement is not established.**
 
-Acceptance:
+This is a real integration blocker, not an implementation detail.
 
-- Actual ChatGPT integration test passes.
-- Each conversation is independent.
-- Backend evidence proves persistence and recovery.
+The user must have access to an eligible Business or Enterprise/Edu workspace with permission to create and use custom MCP connections.
 
-## Step 8 — Operational Readiness Review
+A plan label alone is not proof that the required workspace permissions have been granted.
 
-Deliver:
+## 10.4 Exact platform blocker
 
-- Logging.
-- Metrics.
-- Backup.
-- Restore test.
-- Recovery runbook.
-- Security review.
-- Owner acceptance.
+Before actual A/B/C acceptance, verify:
 
-Acceptance:
+1. An eligible ChatGPT workspace exists.
+2. The account has permission to create or use custom MCP connections.
+3. The workspace permits write-enabled MCP tools.
+4. The user can install the custom MCP app.
+5. OAuth authorization completes.
+6. Tool discovery exposes the complete contract.
+7. Write actions are enabled.
+8. The app can invoke project-creation and project-update tools.
 
-- Operational controls are demonstrated.
-- No unresolved critical security or integrity defects remain.
+If these conditions cannot be met, actual ChatGPT A/B/C acceptance cannot pass.
+
+## 10.5 Alternative test strategy
+
+Use three separate test layers.
+
+| Layer | What it proves | What it does not prove |
+|---|---|---|
+| Unit tests | Domain rules and serialization | Database behavior |
+| PostgreSQL integration tests | Constraints, triggers, transactions, locks | MCP compatibility |
+| MCP Inspector | MCP protocol, discovery, schemas, tool calls | ChatGPT account entitlement |
+| Simulated A/B/C clients | Backend persistence and independent session recovery | Actual ChatGPT continuity |
+| Actual ChatGPT A/B/C | End-to-end ChatGPT-to-backend continuity | Production operational readiness |
+
+The actual ChatGPT test must remain NOT EXECUTED until it is performed in the eligible target account/workspace.
 
 ---
 
-# 21. Complete Test Strategy
+# 11. Updated Technical Acceptance Matrix
 
-## 21.1 Unit Tests
-
-Required:
-
-1. Project state validation.
-2. Objective validation.
-3. Decision state transitions.
-4. Decision approval authorization.
-5. Task state transitions.
-6. Task completion evidence requirements.
-7. Event payload schema validation.
-8. Event schema version dispatch.
-9. Event canonical hashing.
-10. Snapshot hash validation.
-11. Authorization role evaluation.
-12. Error mapping.
-
-Unit tests must not be treated as database integrity tests.
-
-## 21.2 Database Tests
-
-Run against real PostgreSQL.
-
-Required tests:
-
-- Unique OIDC issuer/subject.
-- Unique project slug per owner.
-- Owner membership creation.
-- Owner membership cannot be removed without owner transfer.
-- Cross-project objective reference rejected.
-- Cross-project task reference rejected.
-- Cross-project evidence reference rejected.
-- Cross-project session reference rejected.
-- Cross-project event evidence reference rejected.
-- Event sequence uniqueness.
-- Aggregate version uniqueness.
-- Event UPDATE rejected.
-- Event DELETE rejected.
-- Snapshot foreign key enforced.
-- Snapshot project isolation enforced.
-- Approved decision requires approval metadata.
-- Approval actor must be a project member.
-- Task DONE without completion evidence rejected.
-- Task DONE with USER_REPORTED evidence rejected.
-- Task DONE with verified completion proof accepted.
-- Duplicate idempotency key rejected or replayed according to contract.
-
-## 21.3 Integration Tests
-
-Required:
-
-- Project creation and owner membership in one transaction.
-- Session start and snapshot in one transaction.
-- Session start rollback on snapshot failure.
-- Objective creation with event.
-- Decision proposal with event.
-- Decision approval with event.
-- Task creation with event.
-- Evidence creation and link with event.
-- Task update with event.
-- Session completion with event.
-- Idempotent retry.
-- Ambiguous commit recovery.
-- Stale sequence rejection.
-- Aggregate version rejection.
-- Projection reconstruction from events.
-- Snapshot-plus-event replay.
-- Interrupted session recovery.
-
-## 21.4 Security Tests
-
-Required:
-
-- Missing token rejected.
-- Invalid signature rejected.
-- Wrong issuer rejected.
-- Wrong audience rejected.
-- Expired token rejected.
-- Missing scope rejected.
-- Viewer write rejected.
-- Editor approval rejected.
-- Owner approval accepted.
-- Cross-project read rejected.
-- Cross-project write rejected.
-- Session owned by another user rejected.
-- Session from another project rejected.
-- Completed session write rejected.
-- Model-supplied user ID ignored.
-- Idempotency replay by another user rejected.
-- OAuth refresh and revocation behavior tested.
-
-## 21.5 MCP Contract Tests
-
-Required:
-
-- Server initialization.
-- Streamable HTTP connection.
-- Tool discovery.
-- Exact tool names.
-- Input schema validation.
-- Output schema validation.
-- Error serialization.
-- Authentication behavior.
-- Read-only annotations.
-- Write-tool side-effect descriptions.
-- Tool compatibility after schema changes.
-
-## 21.6 Concurrency Tests
-
-Required:
-
-1. Two writes use the same project sequence.
-2. The first transaction commits.
-3. The second transaction observes stale sequence.
-4. The second transaction is rejected.
-5. No duplicate event sequence exists.
-6. No projection update is lost.
-
-Also test two independent projects to verify that project locks do not unnecessarily serialize unrelated projects.
+| ID | Requirement | Correction location | Verification | Status |
+|---|---|---|---|---|
+| DB-001 | PostgreSQL 16+ compatibility | 5 | Clean migration test | NOT EXECUTED |
+| DB-002 | OIDC identity uniqueness | 5 | Unique constraint test | NOT EXECUTED |
+| DB-003 | Project owner membership | 5 | Deferred trigger test | NOT EXECUTED |
+| DB-004 | Owner deletion prevention | 5 | Runtime deletion test | NOT EXECUTED |
+| DB-005 | Owner demotion prevention | 5 | Runtime update test | NOT EXECUTED |
+| DB-006 | Project-scoped references | 5 | Negative FK tests | NOT EXECUTED |
+| DB-007 | Aggregate registry integrity | 5 | Invalid aggregate event test | NOT EXECUTED |
+| DB-008 | Session ownership | 5 | Cross-user test | NOT EXECUTED |
+| DB-009 | Decision approval owner rule | 5 | Non-owner approval test | NOT EXECUTED |
+| DB-010 | Task completion proof | 5 | DONE transition tests | NOT EXECUTED |
+| EVT-001 | Event UPDATE prevention | 5 | Runtime UPDATE test | NOT EXECUTED |
+| EVT-002 | Event DELETE prevention | 5 | Runtime DELETE test | NOT EXECUTED |
+| EVT-003 | Canonical event serialization | 6 | Independent hash test | NOT EXECUTED |
+| EVT-004 | Hash-chain continuity | 6 | Recalculation test | NOT EXECUTED |
+| EVT-005 | Project sequence allocation | 5, 7 | Concurrent writer test | NOT EXECUTED |
+| EVT-006 | Aggregate version continuity | 5 | Version gap test | NOT EXECUTED |
+| EVT-007 | Projection/event version match | 5 | Deferred trigger test | NOT EXECUTED |
+| EVT-008 | Evidence-reference consistency | 5, 6 | Deferred trigger test | NOT EXECUTED |
+| SNP-001 | Snapshot UPDATE prevention | 5 | Runtime UPDATE test | NOT EXECUTED |
+| SNP-002 | Snapshot DELETE prevention | 5 | Runtime DELETE test | NOT EXECUTED |
+| SNP-003 | Snapshot hash | 5 | Independent hash test | NOT EXECUTED |
+| SNP-004 | Snapshot watermark | 5, 7 | Incorrect watermark test | NOT EXECUTED |
+| SNP-005 | Session snapshot linkage | 5, 7 | Deferred FK/trigger test | NOT EXECUTED |
+| TX-001 | Atomic projection/event update | 7 | Forced rollback test | NOT EXECUTED |
+| TX-002 | Atomic session/snapshot creation | 7 | Snapshot failure injection | NOT EXECUTED |
+| TX-003 | Atomic evidence/link/event creation | 7 | Link insertion failure | NOT EXECUTED |
+| IDE-001 | Idempotency uniqueness | 5, 7 | Duplicate key test | NOT EXECUTED |
+| IDE-002 | Concurrent duplicate requests | 7 | Two-client test | NOT EXECUTED |
+| IDE-003 | Same key/different request | 7 | Conflict test | NOT EXECUTED |
+| IDE-004 | Ambiguous commit recovery | 7 | Connection failure test | NOT EXECUTED |
+| SEC-001 | OAuth token validation | 8, 10 | Auth integration tests | NOT EXECUTED |
+| SEC-002 | Role authorization | 8 | Role matrix tests | NOT EXECUTED |
+| SEC-003 | Session ownership | 7, 8 | IDOR tests | NOT EXECUTED |
+| SEC-004 | Runtime role restriction | 5 | Privilege audit | NOT EXECUTED |
+| MCP-001 | Complete input schemas | 8 | Schema validation | NOT EXECUTED |
+| MCP-002 | Complete output schemas | 8 | Output validation | NOT EXECUTED |
+| MCP-003 | Stable error codes | 8 | Contract tests | NOT EXECUTED |
+| MCP-004 | Read/write classification | 8 | Tool metadata inspection | NOT EXECUTED |
+| ABC-001 | Project sequence 1–12 | 9 | Database event query | NOT EXECUTED |
+| ABC-002 | Session IDs SA/SB/SC distinct | 9 | Database assertion | NOT EXECUTED |
+| ABC-003 | Snapshot watermarks 2/9/12 | 9 | Snapshot query | NOT EXECUTED |
+| ABC-004 | Decision version 2 | 9 | Projection/event comparison | NOT EXECUTED |
+| ABC-005 | Task version 2 | 9 | Projection/event comparison | NOT EXECUTED |
+| ABC-006 | Task remains IN_PROGRESS | 9 | Database assertion | NOT EXECUTED |
+| ABC-007 | Evidence remains USER_REPORTED | 9 | Database assertion | NOT EXECUTED |
+| ABC-008 | C recovers B event 10 | 9 | Independent C conversation | NOT EXECUTED |
+| GPT-001 | Eligible ChatGPT workspace | 10 | Account/workspace check | UNKNOWN |
+| GPT-002 | Write-enabled MCP connection | 10 | Actual app test | NOT EXECUTED |
+| GPT-003 | OAuth in ChatGPT | 10 | Actual app test | NOT EXECUTED |
+| GPT-004 | Actual A/B/C | 10 | Three independent chats | NOT EXECUTED |
 
 ---
 
-# 22. Executable Acceptance Procedure
+# 12. Required Verification Plan
 
-## 22.1 Test Environment
+The implementation team must execute these checks in order.
 
-Use:
+## Phase 1 — Migration validation
 
-- One isolated PostgreSQL database.
-- One test OAuth identity.
-- One OWNER membership.
-- One deployed MCP server.
-- One installed ChatGPT App.
-- Three separate ChatGPT conversations.
+1. Create a clean PostgreSQL 16 test database.
+2. Create the migration owner.
+3. Execute Migration 0001.
+4. Confirm all tables, indexes, triggers, functions, and grants exist.
+5. Run the owner-membership tests.
+6. Run event and snapshot immutability tests.
+7. Run task completion tests.
+8. Inspect runtime privileges.
 
-Use synthetic test data.
+**Exit criterion:** Migration succeeds and all database invariant tests pass.
 
-Do not use private production data.
+## Phase 2 — Event and snapshot integrity
 
-## 22.2 Simulated Backend Test
+1. Insert a known project event.
+2. Independently recalculate its canonical hash.
+3. Insert subsequent events.
+4. Verify previous-event hash continuity.
+5. Create a snapshot.
+6. Independently recalculate snapshot hash.
+7. Attempt snapshot modification.
+8. Force event insertion failure and verify sequence rollback.
+9. Attempt an event with an invalid aggregate version.
+10. Attempt mismatched event evidence references.
 
-Run:
+**Exit criterion:** Every invalid operation is rejected and all valid hashes reproduce exactly.
 
-`tests/e2e/simulated-a-b-c.test.ts`
+## Phase 3 — Transaction and concurrency
 
-The test must:
+1. Run two concurrent identical requests.
+2. Run two concurrent requests with the same key and different payloads.
+3. Run two different writes using the same expected project sequence.
+4. Force a projection update failure.
+5. Force event insertion failure.
+6. Force snapshot insertion failure.
+7. Simulate a connection failure during commit.
+8. Retry using the original idempotency key.
 
-1. Create P1.
-2. Create SA.
-3. Create O1.
-4. Create D1.
-5. Approve D1.
-6. Create T1.
-7. Register E1.
-8. Complete SA.
-9. Create SB.
-10. Recover A's records.
-11. Update T1.
-12. Complete SB.
-13. Create SC.
-14. Recover B's update.
-15. Assert all expected sequence values.
-16. Assert snapshot watermarks.
-17. Assert event hash continuity.
-18. Assert task version.
-19. Assert session ownership.
-20. Assert no duplicate events.
+**Exit criterion:** No partial state, duplicate event, sequence gap, or duplicate business action is committed.
 
-This test proves backend behavior only.
+## Phase 4 — MCP contract validation
 
-It does not prove that ChatGPT can connect to the App or recover memory in a new conversation.
+1. Initialize the MCP server.
+2. Discover all twelve tools.
+3. Validate every input schema.
+4. Validate every output schema.
+5. Test unknown properties.
+6. Test missing required properties.
+7. Test malformed UUIDs.
+8. Test unauthorized roles.
+9. Test stale contexts.
+10. Test all error codes.
 
-## 22.3 Actual Conversation A
+**Exit criterion:** Every tool matches the contract and every unauthorized or invalid operation is rejected.
 
-Open a ChatGPT conversation.
+## Phase 5 — Simulated A/B/C
 
-Select the installed Project Manager MCP App.
+Use three independent test clients.
 
-Authenticate.
+Do not share in-memory state between them.
 
-Issue the project creation request.
+Do not use a transcript or manually supplied summary as project state.
 
-Create:
+Verify the database event stream and snapshot watermarks against Section 9.
 
-- Objective.
-- Proposed decision.
-- Explicitly approved decision.
-- Task.
-- Evidence.
+**Exit criterion:** The simulated backend A/B/C sequence passes every assertion.
 
-Verify:
+## Phase 6 — Actual ChatGPT
 
-- Tool responses.
-- Project ID.
-- Event IDs.
-- Memory sequence.
-- Database rows.
-- Snapshot watermark.
-- Event hash chain.
+Only after a suitable workspace is available:
 
-Record the actual tool-call evidence.
+1. Configure the remote MCP endpoint.
+2. Configure OAuth.
+3. Create and install the app.
+4. Verify tool discovery.
+5. Verify write permissions.
+6. Run Conversation A.
+7. Open an independent Conversation B.
+8. Run the B update.
+9. Open an independent Conversation C.
+10. Verify the update from the backend.
+11. Preserve the actual test evidence.
 
-Do not manually copy project context into the next conversation.
-
-## 22.4 Actual Conversation B
-
-Open a genuinely new ChatGPT conversation.
-
-Do not paste A's history.
-
-Select the same installed App.
-
-Authenticate as the same user.
-
-Call:
-
-`pm_list_projects`
-
-Select P1.
-
-Call:
-
-`pm_start_session`
-
-Verify:
-
-- Same project ID.
-- New session ID.
-- Same authenticated user.
-- Recovered objective.
-- Recovered approved decision.
-- Recovered task.
-- Recovered evidence.
-- Previous session SA.
-- Memory sequence 9.
-- Snapshot watermark 9.
-
-Then authorize the task update.
-
-Call:
-
-`pm_update_task`
-
-Verify:
-
-```text
-READY -> IN_PROGRESS
-version 1 -> version 2
-sequence 9 -> sequence 10
-```
-
-Complete the session.
-
-Verify sequence 11.
-
-## 22.5 Actual Conversation C
-
-Open another genuinely new ChatGPT conversation.
-
-Do not paste A or B history.
-
-Select the same App.
-
-Authenticate as the same user.
-
-Call:
-
-`pm_list_projects`
-
-Select P1.
-
-Call:
-
-`pm_start_session`
-
-Verify:
-
-- Same project ID.
-- New session ID.
-- Memory sequence 12.
-- Snapshot watermark 12.
-- Objective O1.
-- Decision D1 approved.
-- Task T1 IN_PROGRESS.
-- Evidence E1.
-- Sessions SA and SB completed.
-
-Call:
-
-`pm_get_project_context`
-
-Verify the event at sequence 10:
-
-```text
-TASK_STATUS_CHANGED
-aggregate_id = T1
-aggregate_version = 2
-previous_status = READY
-new_status = IN_PROGRESS
-session_id = SB
-actor_user_id = U1
-```
-
-The database event must prove that Conversation B made the change.
-
-## 22.6 PASS Criteria
-
-The actual A/B/C test passes only if:
-
-1. The three ChatGPT conversations are independent.
-2. No previous transcript or summary is supplied to B or C.
-3. All three use the installed MCP App.
-4. The authenticated identity is consistent.
-5. Project ID is stable.
-6. Session IDs are different.
-7. A's records are recovered in B.
-8. B's update is persisted.
-9. B's update is recovered in C.
-10. Event sequence values match.
-11. Snapshot watermarks match.
-12. Database records match tool responses.
-13. Event history proves the update.
-14. Idempotent retries do not duplicate events.
-15. Stale writes are rejected.
-16. Cross-project references are rejected.
-17. Integrity validation succeeds.
-
-## 22.7 FAIL Criteria
-
-The test fails if:
-
-- B or C needs A's transcript.
-- The model only repeats information from conversation memory.
-- A backend session is silently reused.
-- The project ID changes.
-- The authenticated identity changes unexpectedly.
-- An expected record is missing.
-- Task status is stale.
-- Event history does not prove the B update.
-- A write succeeds without an active session.
-- A write succeeds after recovery failure.
-- Duplicate events are created by retries.
-- A cross-project reference is accepted.
-- Snapshot state disagrees with event history.
-
-## 22.8 Evidence Required for Acceptance
-
-The test report must retain:
-
-- Sanitized ChatGPT tool-call records.
-- MCP server request logs.
-- OAuth identity mapping evidence without exposing tokens.
-- Database query results.
-- Project event history.
-- Snapshot metadata and hashes.
-- Session records.
-- Objective, Decision, Task, and Evidence records.
-- A/B/C session ID comparison.
-- A/B/C project sequence comparison.
-- Test execution report.
-- Tester identity and timestamp.
-
-A simulated backend test must never be reported as actual ChatGPT cross-conversation continuity.
+**Exit criterion:** The actual ChatGPT conversations pass without transcript transfer.
 
 ---
 
-# 23. Deployment Architecture
+# 13. Final Implementation-Readiness Assessment
 
-## 23.1 Development Deployment
+## 13.1 Is the current `reply.md` build-ready?
 
-Use Docker Compose with:
+No.
 
-- Application container.
-- PostgreSQL container.
-- Migration process.
-- Health check.
-- Test configuration.
+The existing migration and contracts do not implement all the guarantees claimed by the prose.
 
-The local environment is for backend development and automated tests.
+## 13.2 Does the corrected design resolve the identified defects?
 
-It does not by itself establish ChatGPT accessibility.
+The corrected proposal supplies:
 
-## 23.2 ChatGPT Deployment
-
-The MCP endpoint must be reachable through a supported connection method.
-
-Proposed public endpoint:
-
-```text
-https://<approved-host>/mcp
-```
-
-Alternatively, use a supported Secure MCP Tunnel if the selected ChatGPT environment permits it.
-
-The database remains private.
-
-## 23.3 Secrets
-
-Store secrets outside the repository:
-
-- Database password.
-- OAuth client secrets, if applicable.
-- Token signing/verification configuration.
-- Encryption keys, if introduced.
-- Deployment credentials.
-
-Never commit secrets to `AI-AGENT`.
-
-## 23.4 Environment Variables
-
-Proposed `.env.example` keys:
-
-```text
-NODE_ENV=
-PORT=
-DATABASE_URL=
-DATABASE_POOL_SIZE=
-
-OIDC_ISSUER=
-OIDC_AUDIENCE=
-OIDC_CLIENT_ID=
-OIDC_CLIENT_SECRET=
-OIDC_JWKS_URI=
-
-MCP_PUBLIC_BASE_URL=
-MCP_TRANSPORT=
-
-LOG_LEVEL=
-SESSION_IDLE_TIMEOUT_SECONDS=
-
-APP_ENVIRONMENT=
-```
-
-Real values must not be placed in the repository.
-
----
-
-# 24. Operational Logging and Diagnostics
-
-## 24.1 Structured Logging
-
-Every request should include:
-
-- Request ID.
-- Correlation ID.
-- Tool name.
-- Project ID.
-- Session ID.
-- Authenticated internal user ID.
-- Operation name.
-- Result code.
-- Duration.
-- Event ID, when applicable.
-- Project sequence, when applicable.
-
-Do not log:
-
-- OAuth access tokens.
-- Refresh tokens.
-- Passwords.
-- Database credentials.
-- Sensitive user content unnecessarily.
-- Full private evidence content.
-
-## 24.2 Required Metrics
-
-Track:
-
-- MCP request count.
-- MCP tool error rate.
-- Authentication failures.
-- Authorization failures.
-- Database connection errors.
-- Transaction duration.
-- Project-lock wait duration.
-- Idempotency replay count.
-- Stale-context rejection count.
-- Snapshot creation duration.
-- Snapshot validation failures.
-- Event hash validation failures.
-- Recovery success/failure rate.
-- Session interruption count.
-
-## 24.3 Health Checks
-
-Provide:
-
-```text
-GET /health/live
-GET /health/ready
-```
-
-Liveness checks process health.
-
-Readiness checks:
-
-- Database connectivity.
-- Migration compatibility.
-- Required configuration.
-- Memory service availability.
-
-Do not expose sensitive diagnostics publicly.
-
-## 24.4 Diagnostic Levels
-
-Diagnostics must distinguish:
-
-- Transport failure.
-- Authentication failure.
-- Authorization failure.
-- Domain validation failure.
-- Transaction rollback.
-- Ambiguous commit.
-- Snapshot integrity failure.
-- Event integrity failure.
-- Unsupported schema version.
-- Recovery failure.
-
-An operational error must not be misreported as a successful project operation.
-
----
-
-# 25. Backup and Recovery
-
-## 25.1 Backup Requirements
-
-The PostgreSQL database is authoritative.
-
-Backups must include:
-
-- Project records.
-- Memberships.
-- Sessions.
-- Objectives.
-- Decisions.
-- Tasks.
-- Evidence.
-- Event history.
-- Evidence relationships.
-- Snapshots.
-- Idempotency records.
-
-The backup method must preserve referential integrity.
-
-## 25.2 Backup Policy
-
-The first prototype must define:
-
-- Backup frequency.
-- Retention period.
-- Encryption at rest.
-- Backup access control.
-- Backup storage location.
-- Restore responsibility.
-
-These are operational parameters requiring owner approval before production use.
-
-## 25.3 Restore Procedure
-
-1. Provision an isolated PostgreSQL instance.
-2. Restore the database backup.
-3. Verify schema version.
-4. Verify project counts.
-5. Verify event sequence continuity.
-6. Verify event hash chains.
-7. Verify snapshot hashes.
-8. Replay events from the latest valid snapshot.
-9. Compare reconstructed state with projections.
-10. Run database integrity tests.
-11. Only then authorize application traffic.
-
-## 25.4 Recovery Failure
-
-If restore or replay detects corruption:
-
-- Keep the database unavailable for writes.
-- Preserve the corrupted copy for diagnosis.
-- Identify the last verified snapshot and event.
-- Do not silently discard events.
-- Do not invent missing sequence numbers.
-- Require an authorized recovery decision.
-
-## 25.5 Recovery Test
-
-A backup is not considered verified until a restore test has completed successfully.
-
-A backup file existing on disk is not proof of recoverability.
-
----
-
-# 26. Security Requirements
-
-The first slice must satisfy:
-
-1. OAuth token validation on every protected tool call.
-2. Project membership checks on every project operation.
-3. Role-based authorization.
-4. Session ownership checks.
-5. Project-scoped foreign keys.
-6. Parameterized SQL.
-7. No arbitrary SQL MCP tool.
-8. No public database port.
-9. No committed secrets.
-10. Immutable event history.
-11. Idempotent writes.
-12. Stale-context protection.
-13. Sensitive-data redaction in logs.
-14. Secure HTTPS transport.
-15. Restricted database runtime role.
-16. Explicit approval for decision approval.
-17. No automatic task completion without verified evidence.
-18. No writes when memory recovery fails.
-
-Security controls must be tested, not merely documented.
-
----
-
-# 27. Unresolved Technical Decisions
-
-The following are technical questions that must be resolved during detailed implementation design without changing the owner decisions.
-
-| ID | Question | Proposed default | Status |
-|---|---|---|---|
-| TD-01 | Exact OIDC provider | Owner-approved provider | UNKNOWN |
-| TD-02 | Hosting provider | Owner-approved host | UNKNOWN |
-| TD-03 | Exact MCP SDK version | Stable compatible release | UNKNOWN |
-| TD-04 | PostgreSQL minor version | Supported PostgreSQL 16+ | PROPOSED |
-| TD-05 | Migration runner | Explicit SQL runner | PROPOSED |
-| TD-06 | Canonical JSON implementation | Deterministic canonical serializer | PROPOSED |
-| TD-07 | Event hash format | SHA-256 | PROPOSED |
-| TD-08 | Snapshot retention | Preserve initial acceptance snapshots | PROPOSED |
-| TD-09 | Session idle threshold | Configurable test value | PROPOSED |
-| TD-10 | Runtime database role | Restricted non-owner role | PROPOSED |
-| TD-11 | Token revocation behavior | Provider-supported validation | UNKNOWN |
-| TD-12 | ChatGPT tool confirmation behavior | Verify in target workspace | UNKNOWN |
-| TD-13 | OAuth refresh behavior | Verify provider and ChatGPT support | UNKNOWN |
-| TD-14 | Secure MCP Tunnel versus public HTTPS | Choose after deployment review | UNKNOWN |
-| TD-15 | Production backup retention | Owner decision required | UNKNOWN |
-
-These technical questions do not authorize the system to resolve DEC-01 through DEC-05.
-
----
-
-# 28. Owner Decisions — Must Remain Unresolved
-
-The following decisions are preserved exactly as unresolved owner decisions.
-
-## DEC-01 — Product Interface and Operating Model
-
-**Status: UNRESOLVED**
-
-The owner must decide the final product interface and operating model.
-
-This specification does not make that decision.
-
-## DEC-02 — Technology Stack and Hosting Environment
-
-**Status: UNRESOLVED**
-
-The owner must decide the final technology stack and hosting environment.
-
-The PostgreSQL and Node.js recommendations in this document are not approval of DEC-02.
-
-## DEC-03 — User Model, Roles, and Data Governance
-
-**Status: UNRESOLVED**
-
-The owner must decide the final user model, roles, privacy, retention, and data-governance policy.
-
-The single synthetic OWNER used in the prototype does not resolve DEC-03.
-
-## DEC-04 — GitHub Integration Permissions and Approval Policy
-
-**Status: UNRESOLVED**
-
-The owner must decide GitHub permissions and approval policy.
-
-The first slice does not perform GitHub writes.
-
-## DEC-05 — Automation Scope and Operational Service Levels
-
-**Status: UNRESOLVED**
-
-The owner must decide automation scope and operational service levels.
-
-The first slice does not introduce autonomous background agents or production SLAs.
-
-No section of this document changes these decisions.
-
----
-
-# 29. Platform Capabilities and Unverified Assumptions
-
-## 29.1 Documented Capabilities
-
-The current OpenAI documentation describes:
-
-- Custom MCP server connections in ChatGPT.
-- Remote HTTPS MCP endpoints.
-- Streamable HTTP and SSE support.
-- OAuth authentication options.
-- Tool discovery.
-- Read and write tools.
-- App installation and use in conversations.
-- Tool enablement and review.
-- ChatGPT confirmation behavior for some write actions.
-
-These are platform capabilities documented by OpenAI.
-
-They do not prove this specific implementation works.
-
-## 29.2 Platform Availability
-
-Current published Help Center documentation states that full custom MCP support is available for ChatGPT Business and Enterprise/Edu on web.
-
-It states that Pro currently has read/fetch permissions rather than full write capability.
-
-The documentation does not list Free as having full MCP write capability.
-
-The target account or workspace entitlement must therefore be verified before the actual A/B/C test.
-
-## 29.3 Unverified Assumptions
-
-The following require actual tests:
-
-1. The target ChatGPT account can create a custom MCP App.
-2. The target workspace permits the required write tools.
-3. The OAuth provider works with ChatGPT's connection flow.
-4. Refresh-token renewal works as configured.
-5. Tool discovery exposes every required schema.
-6. The App remains available in a genuinely new conversation.
-7. The user is mapped to the same backend identity.
-8. Tool calls use the intended authenticated user.
-9. Write confirmations behave as expected.
-10. The App invokes `pm_start_session` in a new conversation when instructed.
-11. The backend receives enough information to authorize the session.
-12. The complete A/B/C acceptance succeeds without transcript transfer.
-
-## 29.4 No Unsupported Claims
-
-Until actual installation and acceptance:
-
-- Do not claim the App is connected.
-- Do not claim OAuth works.
-- Do not claim cross-conversation continuity works.
-- Do not claim the database is deployed.
-- Do not claim the MCP tools exist.
-- Do not claim a test has passed.
-
----
-
-# 30. Implementation Readiness Assessment
-
-## 30.1 Specification Completeness
-
-The document defines:
-
-- Product boundary.
-- Architecture.
-- Database schema.
-- Foreign keys.
-- Project isolation.
-- Owner membership.
-- Session ownership.
-- Event schema versioning.
+- Executable owner-membership enforcement.
+- Owner deletion/demotion protection.
 - Event immutability.
-- Hash chain.
-- Snapshot transaction.
-- Evidence relationships.
-- Task completion rules.
-- Decision approval rules.
-- Idempotency.
-- Optimistic concurrency.
-- MCP contracts.
-- OAuth responsibilities.
-- Recovery behavior.
-- Repository structure.
-- Module boundaries.
-- Implementation order.
-- Test strategy.
-- Deployment requirements.
-- Monitoring.
-- Backup and recovery.
-- A/B/C acceptance.
-- Owner decisions.
-- Platform assumptions.
+- Snapshot immutability.
+- Database-owned event sequence allocation.
+- Database-owned hash calculation.
+- Canonical event representation.
+- Aggregate registry and event foreign key.
+- Event/projection version validation.
+- Evidence-reference consistency validation.
+- Task completion evidence enforcement.
+- Runtime role permissions.
+- Deferred idempotency completeness.
+- Corrected retry ordering.
+- Corrected session/snapshot semantics.
+- Complete MCP input/output contracts.
+- Recalculated A/B/C sequence.
 
-**Specification status: COMPLETE AS A FIRST-SLICE TECHNICAL DESIGN, SUBJECT TO IMPLEMENTATION REVIEW AND SQL EXECUTION VALIDATION.**
+This makes the design substantially more precise.
 
-## 30.2 Implementation Readiness
+It does not make the implementation verified.
 
-The design is sufficiently detailed to enter a formal implementation review.
+## 13.3 Is the corrected SQL proven executable?
 
-It is not yet a production-approved implementation baseline.
+No.
 
-Before coding begins, the implementation team must:
+**NOT EXECUTED.**
 
-1. Validate the SQL migration on the selected PostgreSQL version.
-2. Validate deferred owner constraints and task-completion triggers.
-3. Finalize the canonical event serializer.
-4. Finalize the OAuth provider.
-5. Verify ChatGPT write-tool availability.
-6. Approve the temporary test deployment environment.
-7. Confirm test-data handling.
-8. Review the migration and transaction protocol.
+The SQL must be applied to a real PostgreSQL 16+ instance and tested with the exact runtime role.
 
-**Implementation status: NOT STARTED.**
+A static review cannot substitute for PostgreSQL execution.
 
-## 30.3 Actual Integration Readiness
+## 13.4 Is the MCP integration proven?
 
-The architecture is defined.
+No.
 
-The actual ChatGPT integration remains unverified until:
+**NOT EXECUTED.**
 
-- A remote MCP server is deployed.
-- OAuth is configured.
-- The custom App is created.
-- Tools are discovered.
-- The App is installed.
-- Actual conversations A, B, and C pass.
+MCP Inspector tests will be necessary but will not prove ChatGPT integration.
 
-**Actual ChatGPT integration: UNKNOWN / NOT EXECUTED.**
+## 13.5 Is actual ChatGPT write access established?
 
----
+No.
 
-# 31. Final Technical Self-Audit
+The available account context identifies the current plan as Free, while the current OpenAI documentation describes full custom MCP write support for Business and Enterprise/Edu.
 
-| Audit question | Result |
-|---|---|
-| Does the product retain mandatory Persistent Project Memory? | YES |
-| Is the product boundary preserved? | YES |
-| Is project identity independent of conversation identity? | YES |
-| Are conversation sessions independent? | YES |
-| Is backend state authoritative? | YES |
-| Are project-scoped foreign keys defined? | YES |
-| Is owner membership enforced? | YES, proposed deferred constraint |
-| Is session ownership enforced? | YES |
-| Is session-start ordering defined? | YES |
-| Are snapshots tied to committed sequences? | YES |
-| Are evidence links explicit? | YES |
-| Are cross-project evidence links prevented? | YES |
-| Is event immutability defined? | YES |
-| Is event schema versioning defined? | YES |
-| Are decision approval rules defined? | YES |
-| Are task completion evidence rules defined? | YES |
-| Is idempotency defined for every write tool? | YES |
-| Is the A/B/C sequence internally consistent? | YES |
-| Does each event increment project sequence once? | YES |
-| Do reads avoid incrementing project sequence? | YES |
-| Are MCP tool contracts defined? | YES |
-| Are OAuth responsibilities defined? | YES |
-| Is actual ChatGPT availability verified? | NO |
-| Is the MCP App installed and tested? | NO |
-| Is backend implementation present? | NO |
-| Has the SQL been executed? | NO |
-| Have automated tests been executed? | NO |
-| Have backups been restored in a test? | NO |
-| Have DEC-01 through DEC-05 been preserved? | YES |
+The target workspace entitlement remains unverified.
 
-## 31.1 Contradiction Checks
+## 13.6 Are DEC-01 through DEC-05 resolved?
 
-The following consistency rules apply across the entire specification:
+No.
 
-- Project creation produces sequence 1.
-- Session start produces one event and one sequence increment.
-- Snapshot creation itself does not create another event.
-- Snapshot watermark equals the sequence of the SESSION_STARTED event.
-- Objective, decision, task, and evidence creation each produce one event.
-- Decision approval increments the decision aggregate version.
-- Task update increments the task aggregate version.
-- Session completion increments the session aggregate version.
-- Read operations do not increment project sequence.
-- An idempotent replay does not increment project sequence.
-- A failed transaction does not increment project sequence.
-- A new conversation creates a new session.
-- The same project ID is reused.
-- The same authenticated identity is resolved independently.
-- No write may proceed without a valid active session.
-- No write may proceed if memory recovery fails.
-- No evidence may be represented as VERIFIED without actual verification.
-- No task may become DONE without verified completion evidence.
-- No decision may be approved without authorized owner action.
+All five remain unresolved.
 
----
+The PostgreSQL proposal does not resolve DEC-02.
 
-# 32. Traceable Acceptance Matrix
+No GitHub permissions, automation scope, hosting vendor, production SLA, or data-governance decision is approved by this audit.
 
-| Requirement ID | Requirement | Specification section | Verification method | Status |
-|---|---|---:|---|---|
-| REQ-001 | Integrated product boundary | 1 | Architecture review | PROPOSED |
-| REQ-002 | Mandatory Persistent Project Memory | 1, 10 | Architecture review | PROPOSED |
-| REQ-003 | Stable project identity | 6 | Database + A/B/C test | NOT EXECUTED |
-| REQ-004 | Independent conversation sessions | 6, 14 | A/B/C test | NOT EXECUTED |
-| REQ-005 | Backend authoritative state | 1, 4 | Persistence inspection | NOT EXECUTED |
-| REQ-006 | OAuth authentication | 7 | OAuth integration test | NOT EXECUTED |
-| REQ-007 | Stable authenticated user mapping | 6, 7 | Identity integration test | NOT EXECUTED |
-| REQ-008 | Role-based authorization | 7 | Security tests | NOT EXECUTED |
-| REQ-009 | Project-scoped foreign keys | 8 | PostgreSQL integration tests | NOT EXECUTED |
-| REQ-010 | Owner membership invariant | 8 | Deferred constraint test | NOT EXECUTED |
-| REQ-011 | Session ownership | 7, 8 | Security/database test | NOT EXECUTED |
-| REQ-012 | Immutable event history | 8 | Trigger and privilege test | NOT EXECUTED |
-| REQ-013 | Event schema versioning | 9 | Schema compatibility test | NOT EXECUTED |
-| REQ-014 | Event hash chain | 8, 9 | Integrity test | NOT EXECUTED |
-| REQ-015 | Atomic state/event persistence | 12 | Transaction rollback test | NOT EXECUTED |
-| REQ-016 | Project sequence consistency | 11, 18 | Sequence assertions | NOT EXECUTED |
-| REQ-017 | Snapshot watermark correctness | 10, 18 | Snapshot consistency test | NOT EXECUTED |
-| REQ-018 | Session/snapshot atomicity | 10 | Failure-injection test | NOT EXECUTED |
-| REQ-019 | Explicit evidence relationships | 13 | Database relationship tests | NOT EXECUTED |
-| REQ-020 | Cross-project evidence isolation | 8, 13 | Negative FK tests | NOT EXECUTED |
-| REQ-021 | Decision approval constraints | 8, 7 | Role and transition tests | NOT EXECUTED |
-| REQ-022 | Task completion proof | 8, 13 | Trigger and domain tests | NOT EXECUTED |
-| REQ-023 | Idempotency for every write | 12, 16 | Retry and duplicate tests | NOT EXECUTED |
-| REQ-024 | Optimistic concurrency | 12 | Concurrent transaction test | NOT EXECUTED |
-| REQ-025 | MCP transport | 15 | MCP Inspector | NOT EXECUTED |
-| REQ-026 | MCP tool discovery | 15, 16 | Actual App discovery | NOT EXECUTED |
-| REQ-027 | MCP tool contracts | 16 | Contract tests | NOT EXECUTED |
-| REQ-028 | Authentication expiry handling | 17 | OAuth expiry test | NOT EXECUTED |
-| REQ-029 | Memory-unavailable behavior | 17 | Failure-injection test | NOT EXECUTED |
-| REQ-030 | Recovery-failure behavior | 10, 17 | Corruption test | NOT EXECUTED |
-| REQ-031 | Complete repository structure | 19 | Repository review | PROPOSED |
-| REQ-032 | Module dependency boundaries | 19 | Architecture/code review | PROPOSED |
-| REQ-033 | Implementation sequence | 20 | Delivery review | PROPOSED |
-| REQ-034 | Unit test strategy | 21 | Test suite review | PROPOSED |
-| REQ-035 | Database test strategy | 21 | PostgreSQL test suite | PROPOSED |
-| REQ-036 | Security test strategy | 21, 26 | Security test suite | PROPOSED |
-| REQ-037 | MCP test strategy | 21 | MCP contract tests | PROPOSED |
-| REQ-038 | Simulated A/B/C test | 22 | Automated backend test | NOT EXECUTED |
-| REQ-039 | Actual ChatGPT A/B/C test | 22 | Three independent ChatGPT conversations | NOT EXECUTED |
-| REQ-040 | Deployment requirements | 23 | Deployment verification | NOT EXECUTED |
-| REQ-041 | Operational logging | 24 | Log inspection | NOT EXECUTED |
-| REQ-042 | Monitoring and diagnostics | 24 | Metrics inspection | NOT EXECUTED |
-| REQ-043 | Backup requirements | 25 | Backup verification | NOT EXECUTED |
-| REQ-044 | Restore and replay | 25 | Isolated restore test | NOT EXECUTED |
-| REQ-045 | Preserve DEC-01 | 28 | Owner-decision audit | UNRESOLVED |
-| REQ-046 | Preserve DEC-02 | 28 | Owner-decision audit | UNRESOLVED |
-| REQ-047 | Preserve DEC-03 | 28 | Owner-decision audit | UNRESOLVED |
-| REQ-048 | Preserve DEC-04 | 28 | Owner-decision audit | UNRESOLVED |
-| REQ-049 | Preserve DEC-05 | 28 | Owner-decision audit | UNRESOLVED |
-| REQ-050 | No unsupported implementation claims | Entire document | Evidence audit | NOT EXECUTED |
+## 13.7 Final verdict
 
----
+# NOT READY
 
-# 33. Final Owner Questions and Next Action
+The current `reply.md` must not be handed to an engineering team as a fully validated build-ready specification.
 
-## 33.1 Is the specification complete?
+The corrected content above is a proposed replacement technical baseline, but it still requires:
 
-**YES — as a complete first-slice technical specification.**
+1. PostgreSQL migration execution.
+2. Database privilege and trigger tests.
+3. Transaction and concurrency tests.
+4. MCP contract tests.
+5. Actual ChatGPT workspace entitlement verification.
+6. Formal owner approval of the minimum prototype prerequisites.
 
-It defines the architecture, data model, transaction protocol, MCP contracts, security requirements, recovery mechanism, implementation sequence, test strategy, and acceptance criteria.
+The first implementation milestone should be **Migration 0001 execution and adversarial database testing in an isolated PostgreSQL 16+ environment**, using synthetic data only.
 
-The SQL and transaction design still require execution-level validation against the selected PostgreSQL version before implementation approval.
-
-## 33.2 Is the first vertical slice ready for implementation?
-
-**READY FOR FORMAL IMPLEMENTATION REVIEW; NOT YET APPROVED FOR IMPLEMENTATION.**
-
-The remaining prerequisites are:
-
-- Technical validation of the SQL migration.
-- OAuth provider selection.
-- Approved test hosting.
-- Confirmation of ChatGPT custom MCP write access.
-- Approval of synthetic test identity and data handling.
-
-## 33.3 Which owner decisions remain required?
-
-All five remain unresolved:
-
-- DEC-01 — Product Interface and Operating Model.
-- DEC-02 — Technology Stack and Hosting Environment.
-- DEC-03 — User Model, Roles, and Data Governance.
-- DEC-04 — GitHub Integration Permissions and Approval Policy.
-- DEC-05 — Automation Scope and Operational Service Levels.
-
-No recommendation in this document resolves any of them.
-
-## 33.4 What must be tested in the actual ChatGPT environment?
-
-The actual target environment must prove:
-
-1. Custom MCP App creation is permitted.
-2. OAuth authentication works.
-3. The App discovers all required tools.
-4. Write tools are available.
-5. The App can create a project.
-6. Conversation B can recover it without A's transcript.
-7. Conversation C can recover B's persisted task update.
-8. The backend records and event sequence prove the continuity.
-9. Authentication expiry and recovery behave correctly.
-10. Memory failure blocks writes.
-
-A simulated test cannot replace this test.
-
-## 33.5 What is the single next action?
-
-**Conduct a formal implementation-readiness review of this specification, beginning with execution-level validation of Migration 0001 and its deferred database constraints.**
-
-No implementation, repository modification, deployment, or test execution is authorized or claimed by this document.
+No implementation, migration, test, deployment, or repository change is claimed by this audit.
