@@ -21,7 +21,7 @@ SELECT EXISTS (
 ) AS already_applied \gset
 
 \if :already_applied
-    \\echo 'Migration 0001_initial already recorded'
+    \echo 'Migration 0001_initial already recorded'
 \else
     SELECT (
         to_regclass('pm.app_users') IS NOT NULL
@@ -43,12 +43,12 @@ SELECT EXISTS (
     \if :schema_ready
         INSERT INTO public.pm_schema_migrations(version)
         VALUES ('0001_initial') ON CONFLICT (version) DO NOTHING;
-        \\echo 'Recorded previously completed transactional migration 0001_initial'
+        \echo 'Recorded previously completed transactional migration 0001_initial'
     \else
-        \\i sql/0001_migration.sql
+        \i sql/0001_migration.sql
         INSERT INTO public.pm_schema_migrations(version)
         VALUES ('0001_initial') ON CONFLICT (version) DO NOTHING;
-        \\echo 'Migration 0001_initial applied and recorded'
+        \echo 'Migration 0001_initial applied and recorded'
     \endif
 \endif
 
