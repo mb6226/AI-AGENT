@@ -61,6 +61,26 @@ def provision_test_identities():
                 (other_user, other_user_id),
             )
             users[other_user] = other_user_id
+
+    # Provision one explicit tenant for the existing single-user integration
+    # fixture. The second actor is a tenant administrator but is not a Project
+    # member, proving tenant administration is not content authorization.
+    tenant_id = uuid.uuid4()
+    with psycopg.connect(admin_dsn) as conn:
+        conn.execute(
+            """INSERT INTO pm.tenants(id,name,slug,status,created_by,updated_by)
+               VALUES(%s,'Integration Test Tenant',%s,'ACTIVE',%s,%s)""",
+            (tenant_id, "test-" + tenant_id.hex[:16], owner_user_id, owner_user_id),
+        )
+        conn.execute(
+            """INSERT INTO pm.tenant_memberships
+                 (tenant_id,user_id,role,status,created_by)
+               VALUES(%s,%s,'TENANT_OWNER','ACTIVE',%s),
+                     (%s,%s,'TENANT_ADMIN','ACTIVE',%s)""",
+            (tenant_id, owner_user_id, owner_user_id,
+             tenant_id, other_user_id, owner_user_id),
+        )
+
     os.environ["PM_RUNTIME_DSN"] = admin_dsn.replace("postgres:postgres@", f"{runtime_user}:runtime-test-password@")
     os.environ["PM_VERIFIER_DSN"] = admin_dsn.replace("postgres:postgres@", f"{verifier_user}:verifier-test-password@")
     os.environ["PM_OTHER_DSN"] = admin_dsn.replace("postgres:postgres@", f"{other_user}:other-test-password@")
