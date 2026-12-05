@@ -17,14 +17,28 @@ services:
       retries: 20
     stop_grace_period: 60s
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL_FILE: /run/secrets/migration_database_url
+    secrets:
+      - migration_database_url
+    command: ["sh", "scripts/migrate.sh"]
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       PM_MCP_HOST: 0.0.0.0
       PM_MCP_PORT: 8000
@@ -38,8 +52,7 @@ services:
       - mcp_bearer_token
       - runtime_dsn
       - verifier_dsn
-      - migration_database_url
-    command: ["sh", "-c", "sh scripts/migrate.sh && exec python -m project_manager.mcp_server"]
+    command: ["python", "-m", "project_manager.mcp_server"]
     ports:
       - "127.0.0.1:${PM_MCP_PORT:-8000}:8000"
     read_only: true
