@@ -197,7 +197,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             )
             INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
             SELECT 'pm_runtime_other_ci',id,'RUNTIME' FROM outsider;
-            DO $
+            DO $$
             DECLARE v_tenant uuid; v_owner uuid; v_outsider uuid;
             BEGIN
               SELECT user_id INTO v_owner FROM pm.database_identities
@@ -211,7 +211,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
               INSERT INTO pm.tenant_memberships(tenant_id,user_id,role,status,created_by)
               VALUES(v_tenant,v_owner,'TENANT_OWNER','ACTIVE',v_owner),
                     (v_tenant,v_outsider,'TENANT_ADMIN','ACTIVE',v_owner);
-            END $;
+            END $$;
             COMMIT;
             """
             compose(
