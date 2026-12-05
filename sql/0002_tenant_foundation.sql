@@ -358,6 +358,26 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION pm.prevent_project_owner_tenant_revocation()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pm,pg_temp
+AS $
+BEGIN
+  IF NEW.status IS DISTINCT FROM 'ACTIVE'
+     AND EXISTS (
+       SELECT 1 FROM pm.projects p
+        WHERE p.tenant_id=OLD.tenant_id AND p.owner_user_id=OLD.user_id
+     ) THEN
+    RAISE EXCEPTION 'PROJECT_OWNER_MUST_TRANSFER_OWNERSHIP_BEFORE_TENANT_REVOCATION'
+      USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER trg_tenant_membership_owner_guard
+BEFORE UPDATE OF status OR DELETE ON pm.tenant_memberships
+FOR EACH ROW EXECUTE FUNCTION pm.prevent_project_owner_tenant_revocation();
+
 -- Tenant-owner invariant: an ACTIVE tenant must retain an active TENANT_OWNER.
 CREATE FUNCTION pm.validate_tenant_owner_final()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -718,6 +738,40 @@ GRANT EXECUTE ON FUNCTION pm.create_initial_owner_membership(uuid) TO pm_runtime
 GRANT EXECUTE ON FUNCTION pm.acquire_idempotency(text,text,bytea) TO pm_runtime,pm_verifier;
 GRANT EXECUTE ON FUNCTION pm.complete_idempotency(text,text,uuid,uuid,jsonb) TO pm_runtime;
 GRANT EXECUTE ON FUNCTION pm.verify_evidence(uuid,uuid,bigint,text,text,bytea,uuid) TO pm_verifier;
+
+-- Final privilege/ownership checks. A login that can bypass RLS invalidates
+-- the tenant boundary even when every policy is correct.
+DO $
+DECLARE v_bad text;
+BEGIN
+  SELECT string_agg(r.rolname,',') INTO v_bad
+    FROM pg_roles r
+   WHERE (pg_has_role(r.oid,'pm_runtime','member')
+       OR pg_has_role(r.oid,'pm_verifier','member'))
+     AND (r.rolsuper OR r.rolbypassrls)
+     AND r.rolname NOT IN ('pm_runtime','pm_verifier');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Unsafe application LOGIN roles (SUPERUSER/BYPASSRLS): %',v_bad;
+  END IF;
+
+  SELECT string_agg(c.relname,',') INTO v_bad
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    JOIN pg_roles r ON r.oid=c.relowner
+   WHERE n.nspname='pm' AND c.relkind IN ('r','p')
+     AND r.rolname<>'pm_migrator';
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'Unexpected pm table owners: %',v_bad;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='pm' AND c.relkind IN ('r','p')
+       AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+       AND c.relname NOT IN ('database_identities','tenant_bootstrap_state')
+  ) THEN
+    RAISE EXCEPTION 'A tenant/Project table lacks ENABLE+FORCE ROW LEVEL SECURITY';
+  END IF;
+END $;
 
 -- Security review guard: every SECURITY DEFINER function must be owned by the
 -- non-login, NOBYPASSRLS migration/function role and pin search_path.
