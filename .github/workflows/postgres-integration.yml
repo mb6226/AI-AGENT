@@ -56,9 +56,11 @@ jobs:
           echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
           docker run --rm postgres:16 pg_dump --version
           docker run --rm postgres:16 pg_restore --version
-      - name: Apply actual PostgreSQL migration
+      - name: Apply and re-run actual PostgreSQL migration
         run: |
           sh scripts/migrate.sh
+          sh scripts/migrate.sh
+          test "$(psql "$DATABASE_URL" -Atqc "SELECT count(*) FROM public.pm_schema_migrations WHERE version='0001_initial'")" = "1"
       - name: Compile application and tests
         run: python -m compileall -q src tests
       - name: Validate production shell scripts and Compose configuration
