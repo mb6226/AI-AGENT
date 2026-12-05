@@ -11,6 +11,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
+COPY sql ./sql
 RUN python -m pip install --upgrade pip \
     && python -m pip install .
 
