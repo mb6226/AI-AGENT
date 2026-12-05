@@ -49,6 +49,34 @@ def create_project(name: str, slug: str, description: str = "", idempotency_key:
 
 
 @mcp.tool()
+def update_project(project_id: str, expected_version: int, name: str,
+                   description: str, idempotency_key: str) -> dict:
+    """Update project metadata with an immutable event and optimistic version check."""
+    return _invoke("update_project", lambda: service.update_project(
+        uuid.UUID(project_id), expected_version=expected_version, name=name,
+        description=description, idempotency_key=idempotency_key
+    ))
+
+
+@mcp.tool()
+def get_project_overview(project_id: str) -> dict | None:
+    """Retrieve authorized project, objectives, tasks, decisions, sessions, evidence and history."""
+    return _invoke("get_project_overview", lambda: service.get_project_overview(
+        uuid.UUID(project_id)
+    ))
+
+
+@mcp.tool()
+def create_objective(project_id: str, title: str, description: str,
+                     expected_sequence: int, idempotency_key: str) -> dict:
+    """Create an OPEN project objective with an immutable event."""
+    return _invoke("create_objective", lambda: service.create_objective(
+        uuid.UUID(project_id), title, description, expected_sequence=expected_sequence,
+        idempotency_key=idempotency_key
+    ))
+
+
+@mcp.tool()
 def get_project_memory(project_id: str) -> dict | None:
     """Read the authorized project's current projection and immutable event history."""
     return _invoke("get_project_memory", lambda: service.get_project_memory(uuid.UUID(project_id)))
