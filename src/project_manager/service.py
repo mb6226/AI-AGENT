@@ -616,7 +616,25 @@ class ProjectManagerService:
                FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
             (project_id,),
         ).fetchall()
-        return {"project": project, **collections, "events": events}
+        task_evidence = conn.execute(
+            """SELECT task_id,evidence_id,relationship_type,created_at
+               FROM pm.task_evidence WHERE project_id=%s
+               ORDER BY task_id,evidence_id,relationship_type""",
+            (project_id,),
+        ).fetchall()
+        event_evidence_refs = conn.execute(
+            """SELECT event_id,evidence_id
+               FROM pm.event_evidence_refs WHERE project_id=%s
+               ORDER BY event_id,evidence_id""",
+            (project_id,),
+        ).fetchall()
+        return {
+            "project": project,
+            **collections,
+            "events": events,
+            "task_evidence": task_evidence,
+            "event_evidence_refs": event_evidence_refs,
+        }
 
     def get_project_overview(self, project_id: uuid.UUID) -> dict[str, Any] | None:
         """Read all project-scoped projections and event history under RLS."""
@@ -782,6 +800,8 @@ class ProjectManagerService:
             f"{project['memory_sequence']}. It has {len(overview['objectives'])} "
             f"objectives, {len(tasks)} tasks, {len(overview['decisions'])} decisions, "
             f"and {len(overview['evidence'])} evidence records. "
+            f"{len(overview['task_evidence'])} task-evidence links and "
+            f"{len(overview['event_evidence_refs'])} event-evidence references. "
             f"{len(blockers)} tasks are blocked and {len(in_progress)} are in progress. "
             + ("The latest session snapshot passed its content-hash and event-anchor checks. "
                if latest and snapshot_valid else
