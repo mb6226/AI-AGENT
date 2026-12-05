@@ -472,22 +472,22 @@ FOR EACH ROW EXECUTE FUNCTION pm.validate_tenant_owner_final();
 CREATE FUNCTION pm.touch_tenant_updated_at()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   NEW.updated_at:=clock_timestamp();
   RETURN NEW;
 END;
-$;
+$$;
 
 CREATE FUNCTION pm.prevent_tenant_hard_delete()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   RAISE EXCEPTION 'TENANT_HARD_DELETE_PROHIBITED: use a lifecycle status'
     USING ERRCODE='42501';
 END;
-$;
+$$;
 CREATE TRIGGER trg_tenants_no_hard_delete
 BEFORE DELETE ON pm.tenants
 FOR EACH ROW EXECUTE FUNCTION pm.prevent_tenant_hard_delete();
@@ -495,12 +495,12 @@ FOR EACH ROW EXECUTE FUNCTION pm.prevent_tenant_hard_delete();
 CREATE FUNCTION pm.prevent_project_membership_hard_delete()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   RAISE EXCEPTION 'PROJECT_MEMBERSHIP_HARD_DELETE_PROHIBITED: use REVOKED status'
     USING ERRCODE='42501';
 END;
-$;
+$$;
 CREATE TRIGGER trg_project_members_no_hard_delete
 BEFORE DELETE ON pm.project_members
 FOR EACH ROW EXECUTE FUNCTION pm.prevent_project_membership_hard_delete();
