@@ -1,0 +1,73 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-project_manager}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-project_manager}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 60s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PM_MCP_HOST: 0.0.0.0
+      PM_MCP_PORT: 8000
+      PM_MCP_BEARER_TOKEN_FILE: /run/secrets/mcp_bearer_token
+      PM_RUNTIME_DSN_FILE: /run/secrets/runtime_dsn
+      PM_VERIFIER_DSN_FILE: /run/secrets/verifier_dsn
+      DATABASE_URL_FILE: /run/secrets/migration_database_url
+      PM_DB_CONNECT_TIMEOUT: ${PM_DB_CONNECT_TIMEOUT:-5}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    secrets:
+      - mcp_bearer_token
+      - runtime_dsn
+      - verifier_dsn
+      - migration_database_url
+    command: ["sh", "-c", "sh scripts/migrate.sh && exec python -m project_manager.mcp_server"]
+    ports:
+      - "127.0.0.1:${PM_MCP_PORT:-8000}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_FILE:?Set POSTGRES_PASSWORD_FILE to a secret file}
+  mcp_bearer_token:
+    file: ${PM_MCP_BEARER_TOKEN_FILE:?Set PM_MCP_BEARER_TOKEN_FILE to a secret file}
+  runtime_dsn:
+    file: ${PM_RUNTIME_DSN_FILE:?Set PM_RUNTIME_DSN_FILE to a secret file}
+  verifier_dsn:
+    file: ${PM_VERIFIER_DSN_FILE:?Set PM_VERIFIER_DSN_FILE to a secret file}
+  migration_database_url:
+    file: ${DATABASE_URL_FILE:?Set DATABASE_URL_FILE to a secret file}
+
+volumes:
+  postgres_data:
