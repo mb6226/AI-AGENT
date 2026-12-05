@@ -326,7 +326,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
 
             # Exercise the actual backup wrapper, not pg_dump directly.
             backup_dir = tmp_path / "backup"
-            backup_dir.mkdir()
+            backup_dir.mkdir()\n            backup_dir.chmod(0o777)
             backup_file = backup_dir / "compose-acceptance.dump"
             backup_run = compose(
                 "run", "--rm", "--no-deps", "-v", f"{backup_dir}:/backup-out",
@@ -359,7 +359,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             restore_dsn = f"postgresql://postgres:{postgres_password}@db:5432/{restore_db}"
             restore_dsn_file = backup_dir / "restore_dsn"
             restore_dsn_file.write_text(restore_dsn, encoding="utf-8")
-            restore_dsn_file.chmod(0o600)
+            restore_dsn_file.chmod(0o444)
             compose(
                 "run", "--rm", "--no-deps", "-v", f"{backup_dir}:/backup-out",
                 "migrate", "sh", "-c",
