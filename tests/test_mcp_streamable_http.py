@@ -59,59 +59,63 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
         assert unauthenticated.status_code == 401
 
         async def exercise_protocol():
-            async with streamable_http_client(
-                endpoint, headers={"Authorization": f"Bearer {token}"}
-            ) as (read_stream, write_stream):
-                async with ClientSession(read_stream, write_stream) as client:
-                    initialized = await client.initialize()
-                    assert initialized.serverInfo.name == "ai-project-manager"
+            async with httpx.AsyncClient(
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=httpx.Timeout(30.0, read=300.0),
+            ) as http_client:
+                async with streamable_http_client(
+                    endpoint, http_client=http_client
+                ) as (read_stream, write_stream):
+                    async with ClientSession(read_stream, write_stream) as client:
+                        initialized = await client.initialize()
+                        assert initialized.serverInfo.name == "ai-project-manager"
 
-                    discovered = await client.list_tools()
-                    names = {tool.name for tool in discovered.tools}
-                    assert {"create_project", "get_project_memory", "create_session",
-                            "create_task", "create_decision", "recover_session"} <= names
+                        discovered = await client.list_tools()
+                        names = {tool.name for tool in discovered.tools}
+                        assert {"create_project", "get_project_memory", "create_session",
+                                "create_task", "create_decision", "recover_session"} <= names
 
-                    slug = "mcp-" + uuid.uuid4().hex[:12]
-                    created_result = await client.call_tool(
-                        "create_project",
-                        arguments={
-                            "name": "MCP protocol integration",
-                            "slug": slug,
-                            "description": "Created by a real Streamable HTTP MCP client",
-                            "idempotency_key": "mcp-create-" + uuid.uuid4().hex,
-                        },
-                    )
-                    created = _tool_payload(created_result)
-                    project_id = created["project_id"]
+                        slug = "mcp-" + uuid.uuid4().hex[:12]
+                        created_result = await client.call_tool(
+                            "create_project",
+                            arguments={
+                                "name": "MCP protocol integration",
+                                "slug": slug,
+                                "description": "Created by a real Streamable HTTP MCP client",
+                                "idempotency_key": "mcp-create-" + uuid.uuid4().hex,
+                            },
+                        )
+                        created = _tool_payload(created_result)
+                        project_id = created["project_id"]
 
-                    memory_result = await client.call_tool(
-                        "get_project_memory", arguments={"project_id": project_id}
-                    )
-                    memory = _tool_payload(memory_result)
-                    assert str(memory["project"]["id"]) == project_id
-                    assert len(memory["events"]) == 1
-                    assert memory["events"][0]["event_type"] == "PROJECT_CREATED"
+                        memory_result = await client.call_tool(
+                            "get_project_memory", arguments={"project_id": project_id}
+                        )
+                        memory = _tool_payload(memory_result)
+                        assert str(memory["project"]["id"]) == project_id
+                        assert len(memory["events"]) == 1
+                        assert memory["events"][0]["event_type"] == "PROJECT_CREATED"
 
-                    session_result = await client.call_tool(
-                        "create_session",
-                        arguments={
-                            "project_id": project_id,
-                            "expected_sequence": 1,
-                            "idempotency_key": "mcp-session-" + uuid.uuid4().hex,
-                        },
-                    )
-                    session = _tool_payload(session_result)
-                    recovery_result = await client.call_tool(
-                        "recover_session",
-                        arguments={
-                            "project_id": project_id,
-                            "session_id": session["session_id"],
-                        },
-                    )
-                    recovered = _tool_payload(recovery_result)
-                    assert recovered["snapshot_id"] == session["snapshot_id"]
-                    assert recovered["state_json"]["memory_sequence"] == 1
-                    return project_id
+                        session_result = await client.call_tool(
+                            "create_session",
+                            arguments={
+                                "project_id": project_id,
+                                "expected_sequence": 1,
+                                "idempotency_key": "mcp-session-" + uuid.uuid4().hex,
+                            },
+                        )
+                        session = _tool_payload(session_result)
+                        recovery_result = await client.call_tool(
+                            "recover_session",
+                            arguments={
+                                "project_id": project_id,
+                                "session_id": session["session_id"],
+                            },
+                        )
+                        recovered = _tool_payload(recovery_result)
+                        assert recovered["snapshot_id"] == session["snapshot_id"]
+                        assert recovered["state_json"]["memory_sequence"] == 1
+                        return project_id
 
         project_id = asyncio.run(exercise_protocol())
         # Independent service-layer read proves the MCP invocation persisted
