@@ -582,8 +582,13 @@ BEGIN
         RAISE EXCEPTION 'LATER_VERSION_REQUIRES_BEFORE_STATE';
     END IF;
 
-    v_from:=p_before->>'status';
-    v_to:=p_after->>'status';
+    IF p_type='EVIDENCE' THEN
+        v_from:=p_before->>'verification_status';
+        v_to:=p_after->>'verification_status';
+    ELSE
+        v_from:=p_before->>'status';
+        v_to:=p_after->>'status';
+    END IF;
 
     IF p_payload ? 'from_status'
        AND p_payload->>'from_status' IS DISTINCT FROM v_from THEN
