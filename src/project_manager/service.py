@@ -12,6 +12,17 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 
+def _secret_setting(name: str, default: str | None = None) -> str | None:
+    file_path = os.environ.get(f"{name}_FILE")
+    if file_path:
+        with open(file_path, "r", encoding="utf-8") as secret_file:
+            value = secret_file.read().strip()
+        if not value:
+            raise RuntimeError(f"{name}_FILE contains an empty secret")
+        return value
+    return os.environ.get(name, default)
+
+
 class ProjectManagerService:
     """Transactional application service.
 
@@ -21,13 +32,18 @@ class ProjectManagerService:
     """
 
     def __init__(self, runtime_dsn: str | None = None, verifier_dsn: str | None = None):
-        self.runtime_dsn = runtime_dsn or os.environ["PM_RUNTIME_DSN"]
-        self.verifier_dsn = verifier_dsn or os.environ.get("PM_VERIFIER_DSN", self.runtime_dsn)
+        self.runtime_dsn = runtime_dsn or _secret_setting("PM_RUNTIME_DSN")
+        if not self.runtime_dsn:
+            raise RuntimeError("PM_RUNTIME_DSN or PM_RUNTIME_DSN_FILE must be configured")
+        self.verifier_dsn = verifier_dsn or _secret_setting("PM_VERIFIER_DSN", self.runtime_dsn)
 
     @contextmanager
     def _connection(self, verifier: bool = False) -> Iterator[psycopg.Connection]:
         dsn = self.verifier_dsn if verifier else self.runtime_dsn
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with psycopg.connect(
+            dsn, row_factory=dict_row,
+            connect_timeout=int(os.environ.get("PM_DB_CONNECT_TIMEOUT", "5")),
+        ) as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             yield conn
 
