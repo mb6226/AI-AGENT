@@ -1,9 +1,9 @@
 # M1 — Tenant Schema and Tenant-aware RLS Implementation Specification
 
-**Status:** READY FOR PRODUCT/SECURITY REVIEW; NOT AUTHORIZED TO IMPLEMENT.  
-**Precondition:** Explicit product-owner approval of Model C and tenant/project semantics in product-architecture-decisions.md.  
-**Baseline:** 4c32d81389d18f7115009dba88e1b6d49ca26198  
-**Scope:** Future database migration and RLS work only. This document does not create schema or execute SQL.
+**Status:** M1 implementation authorized by the product owner and database foundation implemented; see the M1 implementation and security reports. Independent security review remains a production gate.  
+**Precondition:** SATISFIED — Model C and the core tenant/project semantics were explicitly approved on 2026-12-06. Other Pre-M1 recommendations remain recommendations.  
+**Implementation starting point:** 04fd872643db902d8f0ba6636ce1ca0e91df24fd  
+**Scope:** Future database migration and RLS work only. The executable implementation is in sql/0002_tenant_foundation.sql, scripts/migrate.sh and the related service/tests. This file remains the normative M1 scope specification; implementation deviations and deferred work are recorded below.
 
 ## 1. Objective and non-goals
 
@@ -12,6 +12,12 @@ Objective: add a durable tenant boundary to the existing project-centric model w
 M1 delivers tenant entities, tenant membership, tenant ownership of projects, project membership constrained to tenant membership, and tenant-aware RLS.
 
 M1 does NOT implement OAuth, provider selection, token validation, production deployment, billing, public onboarding, ChatGPT connectivity, or a full invitation UI. It must not weaken RLS, immutable event rules, evidence behavior or Compose acceptance.
+
+## 1.1 Implementation boundary
+
+M1 implemented the Tenant/Project data and PostgreSQL authorization foundation. It deliberately did not implement tenant/project collaboration APIs, invitation delivery, role-management endpoints or Project Owner transfer because the mission explicitly excluded M4 collaboration APIs beyond the M1 authorization foundation. Those workflows remain future work; the current database preserves owner invariants and fails closed rather than permitting an unsupported transfer.
+
+The implementation and verification details are in [M1 implementation report](m1-implementation-report.md) and [M1 security review](m1-security-review.md).
 
 ## 2. Required conceptual schema
 
@@ -228,8 +234,10 @@ M1 completes only when:
 
 Green CI is necessary but does not prove complete tenant isolation. Independent review of schema, policy predicates, SECURITY DEFINER functions and test role setup remains mandatory.
 
-## 10. Explicit exclusions
+## 10. Explicit exclusions and deferred acceptance items
 
-No OAuth implementation, token validator, IdP account, paid service, tenant UI, invitation delivery, cloud resources, hosting, production deployment, main merge or ELIOT changes are part of M1 unless separately authorized.
+No OAuth implementation, token validator, IdP account, paid service, tenant UI, invitation delivery, tenant/project membership administration API, Project Owner transfer API, cloud resources, hosting, production deployment, main merge or ELIOT changes are part of M1.
+
+The database foundation enforces active/revoked membership and preserves ownership/history, but owner transfer, invitation lifecycle, collaboration workflows and independent human Evidence Reviewer governance are not implemented. They require separate product approval and a later collaboration/governance milestone. The M1 security review is repository-level; an independent external security review remains required before production multi-tenant onboarding.
 
 Related: [Product decisions](product-architecture-decisions.md), [Authorization model](tenant-and-project-authorization-model.md), [Evidence governance](evidence-verification-governance.md), [Open questions](pre-m1-open-questions-and-risks.md).
