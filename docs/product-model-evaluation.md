@@ -1,14 +1,14 @@
 # Product Model Evaluation — Pre-M1
 
-**Status:** Architecture analysis; product model recommendation is NOT APPROVED.  
+**Status:** Historical Pre-M1 architecture analysis. Model C was subsequently APPROVED by the product owner on 2026-12-06; commercial, provider, support and compliance recommendations remain unresolved.  
 **Repository baseline:** 4c32d81389d18f7115009dba88e1b6d49ca26198  
 **Scope:** Product-model decision only. No application, schema, RLS, OAuth, or infrastructure changes.
 
 ## 1. Executive recommendation
 
-**RECOMMENDED: Model C — multi-tenant B2B SaaS**, with explicit tenant and project authorization boundaries.
+**Historical recommendation (subsequently approved): Model C — multi-tenant B2B SaaS**, with explicit tenant and project authorization boundaries.
 
-This is not approval to build or commercially launch SaaS. The repository does not establish a paying customer segment, billing model, support model, compliance commitments, or data-residency requirements. Those remain product-owner decisions.
+The later approval authorizes the M1 database foundation only; it is not approval to commercially launch SaaS. The repository does not establish a paying customer segment, billing model, support model, compliance commitments, or data-residency requirements. Those remain product-owner decisions.
 
 Why C is the strongest target:
 - Persistent project memory, decisions, tasks, evidence and collaboration need durable organizational ownership.
