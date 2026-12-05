@@ -28,10 +28,15 @@ PostgreSQL DSN. The runtime and verifier DSNs must map to provisioned database
 identities for the intended actor. The migration DSN must have the superuser
 privileges required by `sql/0001_migration.sql`.
 
-The migration script records `0001_initial` only after the SQL transaction
-succeeds. It does not repair or silently re-run a partially applied migration.
-Take a backup before schema upgrades. Add future migrations as separately
-versioned, reviewed files; do not edit an already-applied migration.
+The migration script holds a PostgreSQL session advisory lock across migration
+and ledger recording, then records `0001_initial` only after the SQL transaction
+succeeds. If the migration transaction committed but the ledger write was
+interrupted, a subsequent run checks the required schema objects and safely
+records the completed migration instead of replaying the DDL. An incomplete
+schema fails closed rather than being silently accepted. CI runs the migration
+twice and verifies exactly one ledger entry. Take a backup before schema upgrades.
+Add future migrations as separately versioned, reviewed files; do not edit an
+already-applied migration.
 
 Make the MCP token and database DSN secret files readable by container UID 10001
 (the app/migration user) while keeping them inaccessible to other host users.
