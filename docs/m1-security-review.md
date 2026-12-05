@@ -30,7 +30,7 @@ RLS is ENABLED and FORCEd on all Tenant/Project-owned user data:
 | event_evidence_refs, task_evidence | Project Membership and same-Project relationship constraints |
 | idempotency_requests | Actor/project-scoped access through controlled functions |
 
-The project-scoped RLS helper verifies all of: database-authenticated actor, active Tenant, active Tenant Membership, active Project Membership and permitted Project role. Tenant suspension, deletion-pending, deletion and tombstone states fail closed for ordinary access. Revoked Tenant or Project Membership cannot satisfy the predicate.
+The project-scoped RLS helper verifies all of: database-authenticated actor, active Tenant, active Tenant Membership, active Project Membership and permitted Project role. Tenant suspension, deletion-pending, deletion and tombstone states fail closed for ordinary access. INVITED, PENDING, SUSPENDED, REVOKED or EXPIRED Tenant Membership cannot satisfy the predicate; REVOKED Project Membership cannot satisfy it.
 
 ### System-table exceptions
 
@@ -88,7 +88,7 @@ PUBLIC function execution is revoked. Runtime/Verifier execute grants are explic
 
 ## 7. Tests and residual limitations
 
-Real PostgreSQL integration tests verify cross-Tenant read/write denial, unauthorized Project discovery, explicit Project Membership, Tenant Admin isolation, Viewer write denial, Tenant/Project Membership revocation, suspended/deletion-pending/deleted/tombstoned Tenant denial, cross-Tenant foreign-key rejection, Evidence/Event/child-table isolation, GUC identity injection failure, Tenant reassignment/hard-delete rejection, migration ambiguity rollback, backup/restore and concurrent distinct database identities.
+Real PostgreSQL integration tests verify cross-Tenant read/write denial, unauthorized Project discovery, explicit Project Membership, Tenant Admin isolation, Viewer write denial, INVITED/REVOKED Tenant Membership, Project Membership revocation, suspended/deletion-pending/deleted/tombstoned Tenant denial, cross-Tenant foreign-key rejection, Evidence/Event/child-table isolation, GUC identity injection failure, Tenant reassignment/hard-delete rejection, migration ambiguity rollback, backup/restore and concurrent distinct database identities.
 
 The current service opens separate database connections and has no shared cross-user pool. The repeated-transaction concurrency test verifies that separate physical connections retain their session_user identity; it does not certify a future shared pool. M2 must design and test per-user/capability routing and any connection-pool reset/isolation rules.
 
