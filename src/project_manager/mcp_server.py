@@ -67,6 +67,14 @@ def get_project_overview(project_id: str) -> dict | None:
 
 
 @mcp.tool()
+def get_project_recovery(project_id: str) -> dict | None:
+    """Recover full project state, event history and latest validated session snapshot."""
+    return _invoke("get_project_recovery", lambda: service.get_project_recovery(
+        uuid.UUID(project_id)
+    ))
+
+
+@mcp.tool()
 def create_objective(project_id: str, title: str, description: str,
                      expected_sequence: int, idempotency_key: str) -> dict:
     """Create an OPEN project objective with an immutable event."""
@@ -167,6 +175,28 @@ class BearerTokenMiddleware:
     async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if scope.get("method") == "GET" and path == "/health/live":
+            body = b'{"status":"live"}'
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"content-length", str(len(body)).encode("ascii")),
+                                    (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        if scope.get("method") == "GET" and path == "/health/ready":
+            try:
+                service.check_database()
+                status, body = 200, b'{"status":"ready","database":"reachable"}'
+            except Exception:
+                logger.exception("readiness_check_failed")
+                status, body = 503, b'{"status":"not_ready","database":"unreachable"}'
+            await send({"type": "http.response.start", "status": status,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"content-length", str(len(body)).encode("ascii")),
+                                    (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
             return
         headers = dict(scope.get("headers", []))
         supplied = headers.get(b"authorization", b"").decode("latin-1")
