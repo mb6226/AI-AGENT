@@ -88,6 +88,18 @@ FOR EACH ROW EXECUTE FUNCTION pm.mark_tenant_bootstrap_initialized();
 
 ALTER TABLE pm.projects ADD COLUMN tenant_id uuid;
 ALTER TABLE pm.project_members ADD COLUMN tenant_id uuid;
+ALTER TABLE pm.project_members
+  ADD COLUMN status text NOT NULL DEFAULT 'ACTIVE'
+    CHECK (status IN ('ACTIVE','REVOKED')),
+  ADD COLUMN updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  ADD COLUMN updated_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+  ADD COLUMN revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+  ADD COLUMN revoked_at timestamptz,
+  ADD CONSTRAINT ck_project_member_revocation
+    CHECK ((status='REVOKED' AND revoked_at IS NOT NULL)
+        OR (status='ACTIVE' AND revoked_at IS NULL)),
+  ADD CONSTRAINT ck_project_owner_membership_active
+    CHECK (role<>'OWNER' OR status='ACTIVE');
 
 -- Preserve the exact historical aggregate representation: tenant_id is
 -- authorization metadata, not a retroactive change to Project event payloads.
@@ -247,6 +259,7 @@ BEGIN
      WHERE m.project_id=p_project
        AND m.user_id=p_actor
        AND m.role=ANY(p_allowed)
+       AND m.status='ACTIVE'
        AND tm.status='ACTIVE'
        AND t.status='ACTIVE'
   );
@@ -311,12 +324,12 @@ DECLARE v_tenant uuid;
 BEGIN
   SELECT tenant_id INTO v_tenant FROM pm.projects WHERE id=NEW.project_id;
   IF NOT FOUND OR NEW.tenant_id IS DISTINCT FROM v_tenant
-     OR NOT EXISTS (
+     OR (NEW.status='ACTIVE' AND NOT EXISTS (
        SELECT 1 FROM pm.tenant_memberships tm
         JOIN pm.tenants t ON t.id=tm.tenant_id
        WHERE tm.tenant_id=NEW.tenant_id AND tm.user_id=NEW.user_id
          AND tm.status='ACTIVE' AND t.status='ACTIVE'
-     ) THEN
+     )) THEN
     RAISE EXCEPTION 'PROJECT_MEMBER_MUST_BE_ACTIVE_TENANT_MEMBER'
       USING ERRCODE='23514';
   END IF;
@@ -324,7 +337,7 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER trg_project_member_tenant_guard
-BEFORE INSERT OR UPDATE OF tenant_id,project_id,user_id ON pm.project_members
+BEFORE INSERT OR UPDATE OF tenant_id,project_id,user_id,status ON pm.project_members
 FOR EACH ROW EXECUTE FUNCTION pm.validate_project_tenant_member();
 
 CREATE FUNCTION pm.guard_project_tenant_immutable()
@@ -445,6 +458,9 @@ FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
 CREATE TRIGGER trg_tenant_memberships_touch_updated_at
 BEFORE UPDATE ON pm.tenant_memberships
 FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+CREATE TRIGGER trg_project_members_touch_updated_at
+BEFORE UPDATE ON pm.project_members
+FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
 
 CREATE FUNCTION pm.record_tenant_audit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -470,9 +486,10 @@ BEGIN
   ELSE
     v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
     v_subject:=COALESCE(NEW.user_id,OLD.user_id);
-    v_actor:=COALESCE(NEW.added_by,OLD.added_by);
+    v_actor:=COALESCE(NEW.revoked_by,NEW.updated_by,NEW.added_by,
+                      OLD.revoked_by,OLD.updated_by,OLD.added_by);
     v_details:=jsonb_build_object('project_id',COALESCE(NEW.project_id,OLD.project_id),
-      'role',COALESCE(NEW.role,OLD.role));
+      'role',COALESCE(NEW.role,OLD.role),'status',COALESCE(NEW.status,OLD.status));
   END IF;
   IF v_actor IS NULL THEN
     RAISE EXCEPTION 'TENANT_AUDIT_ACTOR_REQUIRED' USING ERRCODE='23502';
