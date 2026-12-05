@@ -651,6 +651,8 @@ class ProjectManagerService:
                           snap.memory_sequence AS snapshot_memory_sequence,
                           encode(snap.event_hash,'hex') AS event_hash,
                           snap.state_json,
+                          (snap.memory_sequence=s.start_memory_sequence)
+                            AS snapshot_matches_session_start,
                           encode(snap.state_sha256,'hex') AS state_sha256,
                           (snap.state_sha256 =
                            public.digest(convert_to(snap.state_json::text,'UTF8'),'sha256'))
@@ -685,9 +687,37 @@ class ProjectManagerService:
             for task in ready
         ]
 
-        snapshot_valid = bool(latest and latest["snapshot_hash_valid"]
-                              and latest["snapshot_event_anchor_valid"])
         project = overview["project"]
+        events = overview["events"]
+        expected_sequence = int(project["memory_sequence"])
+        sequence_contiguous = (
+            len(events) == expected_sequence
+            and all(int(event["project_sequence"]) == index
+                    for index, event in enumerate(events, start=1))
+        )
+        hash_links_valid = bool(sequence_contiguous)
+        previous_hash = None
+        for event in events:
+            if event["previous_event_hash"] != previous_hash:
+                hash_links_valid = False
+                break
+            previous_hash = event["event_hash"]
+        project_head_matches = (
+            (expected_sequence == 0 and project["last_event_hash"] is None)
+            or (
+                bool(events)
+                and events[-1]["event_hash"] == project["last_event_hash"]
+            )
+        )
+        history_integrity_valid = bool(
+            sequence_contiguous and hash_links_valid and project_head_matches
+        )
+        snapshot_valid = bool(
+            latest
+            and latest["snapshot_hash_valid"]
+            and latest["snapshot_event_anchor_valid"]
+            and latest["snapshot_matches_session_start"]
+        )
         overview["recovery"] = {
             "project_status": "NOT_TRACKED_BY_CURRENT_SCHEMA",
             "risk_register": {
@@ -702,7 +732,13 @@ class ProjectManagerService:
             "history": {
                 "event_count": len(overview["events"]),
                 "latest_project_sequence": project["memory_sequence"],
-                "complete_event_history_included": True,
+                "complete_event_history_included": sequence_contiguous,
+                "integrity": {
+                    "sequence_contiguous": sequence_contiguous,
+                    "hash_chain_links_valid": hash_links_valid,
+                    "project_head_matches_last_event": project_head_matches,
+                    "valid": history_integrity_valid,
+                },
             },
         }
         overview["continuation_summary"] = (
