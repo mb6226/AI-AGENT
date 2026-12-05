@@ -4,8 +4,8 @@
 **Repository:** mb6226/AI-AGENT  
 **Branch:** production-readiness/remote-mcp  
 **Starting commit:** 04fd872643db902d8f0ba6636ce1ca0e91df24fd  
-**Code verification commit:** 293833715ecd258adfe6fb9123943d8e532c37f3  
-**Code verification workflow:** https://github.com/mb6226/AI-AGENT/actions/runs/47582484385
+**Code verification commit:** 4a9cbf28d3fb69dd14aae8fe804584778006e0b8  
+**Code verification workflow:** https://github.com/mb6226/AI-AGENT/actions/runs/47583088143
 
 ## 1. Product approval boundary
 
@@ -102,8 +102,8 @@ Code verification workflow run **47582484385** completed successfully on code co
 | Concurrent distinct-login isolation | PASS |
 
 Artifacts:
-- PostgreSQL integration: https://github.com/mb6226/AI-AGENT/actions/runs/47582484385/artifacts/15959080721
-- Compose runtime acceptance: https://github.com/mb6226/AI-AGENT/actions/runs/47582484385/artifacts/15958941650
+- PostgreSQL integration: https://github.com/mb6226/AI-AGENT/actions/runs/47583088143/artifacts/15958967151
+- Compose runtime acceptance: https://github.com/mb6226/AI-AGENT/actions/runs/47583088143/artifacts/15958957343
 
 ## 7. Known limitations and future milestones
 
