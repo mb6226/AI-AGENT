@@ -5,6 +5,7 @@ import os
 import uuid
 
 import psycopg
+from psycopg.rows import dict_row
 import pytest
 
 from project_manager import ProjectManagerService
@@ -12,7 +13,7 @@ from project_manager import ProjectManagerService
 
 def _tenant(admin_dsn: str, user_id: uuid.UUID, slug: str) -> uuid.UUID:
     tenant_id = uuid.uuid4()
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute(
             """INSERT INTO pm.tenants(id,name,slug,status,created_by,updated_by)
                VALUES(%s,%s,%s,'ACTIVE',%s,%s)""",
@@ -32,7 +33,7 @@ def _seed_project_member(admin_dsn: str, tenant_id: uuid.UUID,
                          added_by: uuid.UUID, role: str) -> None:
     # This is privileged fixture seeding only. Production application roles
     # cannot write project_members; future collaboration APIs are out of M1.
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
         try:
             conn.execute(
@@ -65,7 +66,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
         idempotency_key="tenant-a-" + uuid.uuid4().hex,
     )
     private_a = uuid.UUID(tenant_a_project["project_id"])
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         tenant_a = conn.execute(
             "SELECT tenant_id FROM pm.projects WHERE id=%s", (private_a,)
         ).fetchone()["tenant_id"]
@@ -88,7 +89,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
     # Tenant A owner cannot read, modify, or discover Tenant B's project.
     assert owner.get_project_recovery(project_b) is None
     assert owner.get_project_memory(project_b) is None
-    with psycopg.connect(os.environ["PM_RUNTIME_DSN"]) as conn:
+    with psycopg.connect(os.environ["PM_RUNTIME_DSN"], row_factory=dict_row) as conn:
         assert conn.execute(
             "SELECT count(*) AS n FROM pm.projects WHERE id=%s", (project_b,)
         ).fetchone()["n"] == 0
@@ -122,7 +123,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
             viewable, "Viewer must not write", expected_sequence=1,
             idempotency_key="viewer-write-" + uuid.uuid4().hex,
         )
-    with psycopg.connect(os.environ["PM_OTHER_DSN"]) as conn:
+    with psycopg.connect(os.environ["PM_OTHER_DSN"], row_factory=dict_row) as conn:
         changed = conn.execute(
             "UPDATE pm.projects SET name='viewer-write' WHERE id=%s", (viewable,)
         )
@@ -130,7 +131,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
 
     # Revoking the explicit Project Membership also removes access immediately,
     # even while the user's Tenant Administrator membership remains active.
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
         try:
             conn.execute(
@@ -152,7 +153,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
     assert outsider.get_project_memory(viewable) is None
 
     # Client GUCs are not identity credentials; session_user remains decisive.
-    with psycopg.connect(os.environ["PM_OTHER_DSN"]) as conn:
+    with psycopg.connect(os.environ["PM_OTHER_DSN"], row_factory=dict_row) as conn:
         conn.execute("SELECT set_config('pm.actor_user_id',%s,false)", (str(owner_id),))
         assert conn.execute(
             "SELECT pm.authenticated_actor() AS actor"
@@ -172,7 +173,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
 
     # Database composite FKs reject a Project Membership whose tenant does
     # not own that Project, even when the user is a member of both tenants.
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
         try:
             with pytest.raises(psycopg.errors.ForeignKeyViolation):
@@ -196,7 +197,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
         project_b, "REFERENCE", "Tenant B evidence", None,
         expected_sequence=1, idempotency_key="tenant-b-evidence-" + uuid.uuid4().hex,
     )
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         event_a = conn.execute(
             "SELECT event_id FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence LIMIT 1",
             (private_a,),
@@ -237,7 +238,7 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
         idempotency_key="lifecycle-" + uuid.uuid4().hex,
     )
     project_id = uuid.UUID(project["project_id"])
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         tenant_id = conn.execute(
             "SELECT tenant_id FROM pm.projects WHERE id=%s", (project_id,)
         ).fetchone()["tenant_id"]
@@ -250,7 +251,7 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
     assert outsider.get_project_recovery(project_id) is None
 
     # Restore the member for the independent tenant-suspension assertion.
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute(
             """UPDATE pm.tenant_memberships
                   SET status='ACTIVE',revoked_at=NULL,revoked_by=NULL
@@ -264,7 +265,7 @@ def test_revocation_and_tenant_suspension_are_immediate(provision_test_identitie
     assert owner.get_project_memory(project_id) is None
     assert outsider.get_project_memory(project_id) is None
 
-    with psycopg.connect(admin_dsn) as conn:
+    with psycopg.connect(admin_dsn, row_factory=dict_row) as conn:
         conn.execute(
             "UPDATE pm.tenants SET status='ACTIVE',updated_by=%s WHERE id=%s",
             (owner_id, tenant_id),
@@ -294,7 +295,7 @@ def test_concurrent_distinct_database_identities_never_bleed(provision_test_iden
 
     def probe(dsn: str, expected_actor: uuid.UUID, visible_project: uuid.UUID,
               hidden_project: uuid.UUID):
-        with psycopg.connect(dsn) as conn:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
             actor = conn.execute("SELECT pm.authenticated_actor() AS actor").fetchone()["actor"]
             visible = conn.execute(
                 "SELECT count(*) AS n FROM pm.projects WHERE id=%s", (visible_project,)
