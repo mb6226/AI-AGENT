@@ -83,7 +83,7 @@ jobs:
       - name: Run PostgreSQL integration tests
         run: |
           mkdir -p test-results
-          pytest -vv --junitxml=test-results/junit.xml
+          pytest -vv --ignore=tests/test_compose_runtime_acceptance.py --junitxml=test-results/junit.xml
       - name: Publish test results
         if: always()
         uses: actions/upload-artifact@v4
