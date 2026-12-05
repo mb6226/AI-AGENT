@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "implementation/**"
+      - "production-readiness/**"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -43,5 +44,19 @@ jobs:
       - name: Apply actual PostgreSQL migration
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/0001_migration.sql
+      - name: Compile application and tests
+        run: python -m compileall -q src tests
+      - name: Build production container
+        run: docker build --tag ai-project-manager:ci .
       - name: Run PostgreSQL integration tests
-        run: pytest -vv
+        run: |
+          mkdir -p test-results
+          pytest -vv --junitxml=test-results/junit.xml
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-mcp-test-results
+          path: test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
