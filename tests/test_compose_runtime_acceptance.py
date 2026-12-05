@@ -10,7 +10,6 @@ import asyncio
 import json
 import os
 import secrets
-import shutil
 import socket
 import subprocess
 import tempfile
@@ -19,7 +18,6 @@ import uuid
 from pathlib import Path
 
 import httpx
-import psycopg
 import pytest
 
 
@@ -105,7 +103,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
         for name, value in secret_files.items():
             path = secret_dir / name
             path.write_text(value, encoding="utf-8")
-            path.chmod(0o600)
+            path.chmod(0o444)
 
         env = os.environ.copy()
         env.update({
@@ -403,7 +401,7 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             # Always clean only this isolated Compose project and its volume.
             # No shared/default project or production volume is touched.
             try:
-                compose("down", "-v", "--remove-orphans", timeout=180, check=False)
+                compose("down", "--remove-orphans", timeout=180, check=False)
             except Exception as exc:
                 record("CLEANUP WARNING", str(exc))
             log.close()
