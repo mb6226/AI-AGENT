@@ -718,10 +718,11 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
 
-    IF TG_TABLE_NAME='memory_events'
-       AND NEW.actor_user_id<>v_actor THEN
-        RAISE EXCEPTION 'EVENT_ACTOR_IDENTITY_MISMATCH'
-            USING ERRCODE='42501';
+    IF TG_TABLE_NAME='memory_events' THEN
+        IF NEW.actor_user_id<>v_actor THEN
+            RAISE EXCEPTION 'EVENT_ACTOR_IDENTITY_MISMATCH'
+                USING ERRCODE='42501';
+        END IF;
     END IF;
 
     -- Keep record-field access inside a table-specific branch. PL/pgSQL
