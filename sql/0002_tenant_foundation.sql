@@ -73,6 +73,19 @@ CREATE TABLE pm.tenant_bootstrap_state (
 INSERT INTO pm.tenant_bootstrap_state(singleton,initialized) VALUES(true,false);
 REVOKE ALL ON pm.tenant_bootstrap_state FROM PUBLIC,pm_runtime,pm_verifier;
 
+CREATE FUNCTION pm.mark_tenant_bootstrap_initialized()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pm,pg_temp
+AS $
+BEGIN
+  UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER trg_tenant_bootstrap_initialized
+AFTER INSERT ON pm.tenants
+FOR EACH ROW EXECUTE FUNCTION pm.mark_tenant_bootstrap_initialized();
+
 ALTER TABLE pm.projects ADD COLUMN tenant_id uuid;
 ALTER TABLE pm.project_members ADD COLUMN tenant_id uuid;
 
