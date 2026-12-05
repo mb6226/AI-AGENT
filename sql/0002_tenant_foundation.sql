@@ -371,7 +371,7 @@ BEGIN
   v_actor:=pm.require_runtime_identity();
   SELECT owner_user_id,tenant_id,memory_sequence
     INTO v_owner,v_tenant,v_sequence
-    FROM pm.projects WHERE id=p_project FOR UPDATE;
+    FROM pm.projects WHERE id=p_project;
   IF NOT FOUND OR v_owner<>v_actor OR v_sequence<>0
      OR NOT pm.is_active_tenant_member(v_tenant) THEN
     RAISE EXCEPTION 'INVALID_INITIAL_OWNER_MEMBERSHIP' USING ERRCODE='42501';
