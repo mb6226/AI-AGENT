@@ -41,6 +41,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]"
+      - name: Install PostgreSQL 16 client utilities for backup/restore verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
       - name: Apply actual PostgreSQL migration
         run: |
           sh scripts/migrate.sh
