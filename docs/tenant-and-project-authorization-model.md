@@ -1,6 +1,6 @@
 # Tenant and Project Authorization Model — Proposed
 
-**Status:** RECOMMENDED design; not implemented or approved.  
+**Status:** Model C and core tenant/project authorization semantics APPROVED (2026-12-06); M1 database foundation implemented. Unlisted workflow recommendations remain recommendations.  
 **Baseline:** 4c32d81389d18f7115009dba88e1b6d49ca26198  
 **Security principle:** Tenant membership is not project access; a client-supplied tenant or user identifier is never an authorization credential.
 
@@ -168,9 +168,9 @@ Reviewer actions additionally require an active project reviewer grant, reviewer
 9. Test RLS with actual non-owner LOGIN roles; superuser/table-owner tests are insufficient.
 10. Treat pooling, prepared statements and session reset as security-sensitive.
 
-## 9. Verified current limitations
+## 9. Verified pre-M1 baseline limitations
 
-At baseline:
+At the pre-M1 baseline:
 - No tenant table or tenant membership relation.
 - Projects have owner_user_id and project_members OWNER/EDITOR/VIEWER.
 - RLS checks project membership through pm.authenticated_actor(), derived from session_user mapping.
@@ -183,10 +183,26 @@ At baseline:
 
 ## 10. Decision status and related documents
 
-- Product model C: **RECOMMENDED / owner approval UNRESOLVED**.
-- Tenant/project authorization separation: **RECOMMENDED**.
-- Cross-tenant project collaboration: **REJECTED for initial product version**.
+- Product model C: **APPROVED by product owner on 2026-12-06**.
+- Tenant/project authorization separation: **APPROVED**.
+- Cross-tenant project membership: **REJECTED for initial product version; explicitly approved**.
 - Shared DB login with client actor: **REJECTED**.
-- Project reviewer grant: **RECOMMENDED for future governance; NOT IMPLEMENTED**.
+- Tenant Admin implicit Project access: **REJECTED; explicitly approved boundary**.
+- Project reviewer grant and independent human review: **RECOMMENDED for future governance; NOT IMPLEMENTED**.
+- Invitation, membership-management and owner-transfer workflows: **NOT IMPLEMENTED; require a later collaboration milestone**.
 
-Related: [Product decisions](product-architecture-decisions.md), [Evidence governance](evidence-verification-governance.md), [M1 specification](m1-implementation-specification.md), [Open questions](pre-m1-open-questions-and-risks.md).
+## 11. M1 implementation status
+
+The M1 migration and application integration now implement the database authorization foundation described by this model:
+
+- pm.tenants, pm.tenant_memberships and append-only pm.tenant_audit_events.
+- tenant_id on Projects and Project Memberships, composite foreign keys, active/revoked membership state and tenant lifecycle states.
+- Tenant-aware FORCE ROW LEVEL SECURITY on Tenant and Project-owned data.
+- Project reads require active Tenant membership **and** active explicit Project Membership; writes additionally require OWNER or EDITOR.
+- Tenant Admin/Owner roles do not grant Project content access.
+- The database actor remains session_user → pm.database_identities → internal user UUID.
+- Project creation resolves/validates the tenant using the authenticated database actor. A supplied tenant UUID is only a selector.
+
+M1 does not implement the request-scoped identity router, shared service refactor, OAuth, tenant/project membership administration APIs, invitations, owner transfer or independent Evidence Reviewer governance. The current MCP server still has a deployment-scoped bearer token and a process-wide service/DSN configuration; full multi-user ChatGPT access therefore remains blocked on M2 and M3.
+
+Related: [Product decisions](product-architecture-decisions.md), [Evidence governance](evidence-verification-governance.md), [M1 specification](m1-implementation-specification.md), [M1 implementation report](m1-implementation-report.md), [M1 security review](m1-security-review.md), [Open questions](pre-m1-open-questions-and-risks.md).
