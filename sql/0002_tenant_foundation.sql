@@ -35,7 +35,7 @@ CREATE TABLE pm.tenant_memberships (
   user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
   role text NOT NULL CHECK (role IN ('TENANT_OWNER','TENANT_ADMIN','TENANT_MEMBER')),
   status text NOT NULL DEFAULT 'ACTIVE'
-    CHECK (status IN ('PENDING','ACTIVE','SUSPENDED','REVOKED','EXPIRED')),
+    CHECK (status IN ('INVITED','PENDING','ACTIVE','SUSPENDED','REVOKED','EXPIRED')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
