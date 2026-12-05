@@ -2,7 +2,7 @@
 """End-to-end Docker Compose, named-volume, MCP, RLS and backup acceptance.
 
 Runs only against an isolated Compose project and temporary CI secrets. All
-containers and the project-scoped named volume are removed in a finally block.
+containers are removed in a finally block; the named volume is deliberately preserved.
 """
 from __future__ import annotations
 
@@ -277,9 +277,6 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
 
             # RLS check: a different mapped runtime identity must not see the
             # owner project. It also must not be able to mutate it.
-            outsider_env = {
-                "PGPASSWORD": outsider_password,
-            }
             hidden = compose(
                 "exec", "-T", "-e", f"PGPASSWORD={outsider_password}", "db",
                 "psql", "-h", "127.0.0.1", "-U", "pm_runtime_other_ci",
@@ -340,7 +337,8 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
 
             # Exercise the actual backup wrapper, not pg_dump directly.
             backup_dir = tmp_path / "backup"
-            backup_dir.mkdir()\n            backup_dir.chmod(0o777)
+            backup_dir.mkdir()
+            backup_dir.chmod(0o777)
             backup_file = backup_dir / "compose-acceptance.dump"
             backup_run = compose(
                 "run", "--rm", "--no-deps", "-v", f"{backup_dir}:/backup-out",
