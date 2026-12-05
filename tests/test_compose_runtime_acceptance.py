@@ -158,8 +158,22 @@ def test_full_compose_volume_recreation_mcp_and_backup_acceptance(tmp_path: Path
             # application identities can be provisioned after migration.
             compose("up", "-d", "--build", "db", "migrate", timeout=600)
             compose("exec", "-T", "db", "pg_isready", "-U", "postgres", "-d", "project_manager")
-            migration = compose("wait", "migrate", timeout=180)
-            assert migration.returncode == 0, "migration service did not complete successfully"
+            compose("wait", "migrate", timeout=180, check=False)
+            migration_container = compose("ps", "-a", "-q", "migrate").stdout.strip()
+            assert migration_container, "migration container was not created"
+            migration_state = subprocess.run(
+                ["docker", "inspect", "--format", "{{.State.Status}}:{{.State.ExitCode}}", migration_container],
+                text=True, capture_output=True, timeout=30,
+            )
+            record("MIGRATION CONTAINER STATE", migration_state.stdout + migration_state.stderr)
+            assert migration_state.returncode == 0 and migration_state.stdout.strip() == "exited:0", (
+                f"migration service did not complete successfully: {migration_state.stdout} {migration_state.stderr}"
+            )
+            ledger = compose(
+                "exec", "-T", "db", "psql", "-U", "postgres", "-d", "project_manager",
+                "-Atqc", "SELECT count(*) FROM public.pm_schema_migrations WHERE version='0001_initial'",
+            )
+            assert ledger.stdout.strip() == "1", "migration ledger does not contain exactly one applied migration"
 
             provision_sql = f"""
             CREATE ROLE pm_runtime_ci LOGIN PASSWORD '{runtime_password}' IN ROLE pm_runtime;
