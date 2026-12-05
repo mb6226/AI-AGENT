@@ -3,7 +3,9 @@
 ## Current deployment boundary
 
 The Compose stack provides a persistent PostgreSQL 16 volume, a non-root application
-container, health/readiness probes, a migration gate, and Docker secret-file inputs.
+container, health/readiness probes, a one-shot migration container, and Docker
+secret-file inputs. The privileged migration DSN is mounted only into the migration
+container; the long-running MCP application never receives that credential.
 It is a single-application-identity deployment adapter, not a multi-user ChatGPT
 OAuth deployment. The existing MCP bearer token is bound to the PostgreSQL LOGIN
 configured in the runtime DSN. Do not share that credential among end users.
@@ -31,8 +33,12 @@ succeeds. It does not repair or silently re-run a partially applied migration.
 Take a backup before schema upgrades. Add future migrations as separately
 versioned, reviewed files; do not edit an already-applied migration.
 
-Start with `docker compose up --build -d`; inspect `docker compose ps` and
-`docker compose logs app`. Liveness is `GET /health/live`; readiness is
+Make the MCP token and database DSN secret files readable by container UID 10001
+(the app/migration user) while keeping them inaccessible to other host users.
+The PostgreSQL password file is read by the database image entrypoint. Start with
+`docker compose up --build -d`; Compose waits for the migration container to exit
+successfully before starting the application. Inspect `docker compose ps`,
+`docker compose logs migrate`, and `docker compose logs app`. Liveness is `GET /health/live`; readiness is
 `GET /health/ready` and verifies the configured runtime database is reachable.
 These two health endpoints intentionally do not require MCP authentication and
 must not expose project data.
