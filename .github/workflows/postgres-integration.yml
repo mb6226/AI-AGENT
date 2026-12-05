@@ -46,6 +46,21 @@ jobs:
           sh scripts/migrate.sh
       - name: Compile application and tests
         run: python -m compileall -q src tests
+      - name: Validate production shell scripts and Compose configuration
+        run: |
+          sh -n scripts/migrate.sh
+          sh -n scripts/backup.sh
+          mkdir -p .ci-secrets
+          for name in postgres_password mcp_bearer_token runtime_dsn verifier_dsn migration_database_url; do
+            printf 'ci-placeholder-secret' > ".ci-secrets/$name"
+          done
+          chmod 0400 .ci-secrets/*
+          POSTGRES_PASSWORD_FILE=.ci-secrets/postgres_password \
+          PM_MCP_BEARER_TOKEN_FILE=.ci-secrets/mcp_bearer_token \
+          PM_RUNTIME_DSN_FILE=.ci-secrets/runtime_dsn \
+          PM_VERIFIER_DSN_FILE=.ci-secrets/verifier_dsn \
+          DATABASE_URL_FILE=.ci-secrets/migration_database_url \
+          docker compose config --quiet
       - name: Build production container
         run: docker build --tag ai-project-manager:ci .
       - name: Run PostgreSQL integration tests
