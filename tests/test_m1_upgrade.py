@@ -228,7 +228,7 @@ def test_single_user_pre_m1_upgrade_and_pre_m1_backup_restore_preserve_history(
         assert recovery["tasks"][0]["id"] == task["task_id"]
         assert recovery["decisions"][0]["id"] == decision["decision_id"]
         assert recovery["evidence"][0]["id"] == evidence["evidence_id"]
-        assert str(recovery["recovery"]["latest_session"]["session_id"]) == session["session_id"]
+        assert recovery["recovery"]["latest_session"]["session_id"] == session["session_id"]
         assert recovery["recovery"]["history"]["integrity"]["valid"] is True
     finally:
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
