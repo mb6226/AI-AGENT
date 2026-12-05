@@ -15,7 +15,7 @@ from project_manager import ProjectManagerService
 def test_pg_dump_restore_preserves_project_history_and_session_recovery(
     provision_test_identities, tmp_path: Path
 ):
-    """Round-trip a complete project through pg_dump/pg_restore into another DB."""
+    """Round-trip projections, verified evidence links, events and snapshot."""
     admin_dsn = os.environ["DATABASE_URL"]
     runtime_dsn = os.environ["PM_RUNTIME_DSN"]
     verifier_dsn = os.environ["PM_VERIFIER_DSN"]
@@ -43,22 +43,39 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         expected_sequence=3, idempotency_key="restore-decision-" + uuid.uuid4().hex,
     )
     evidence = service.register_evidence(
-        project_id, "REFERENCE", "Backup acceptance evidence", None,
+        project_id, "COMPLETION_PROOF", "Backup acceptance evidence", None,
         expected_sequence=4, idempotency_key="restore-evidence-" + uuid.uuid4().hex,
     )
+    evidence_id = uuid.UUID(evidence["evidence_id"])
+    task_id = uuid.UUID(task["task_id"])
+    service.verify_evidence(
+        project_id, evidence_id, expected_sequence=5,
+        method="backup/restore acceptance verifier",
+        idempotency_key="restore-verify-" + uuid.uuid4().hex,
+    )
+    service.start_task(
+        project_id, task_id, expected_sequence=6,
+        idempotency_key="restore-start-" + uuid.uuid4().hex,
+    )
+    service.complete_task(
+        project_id, task_id, evidence_id, expected_sequence=7,
+        idempotency_key="restore-complete-" + uuid.uuid4().hex,
+    )
     session = service.create_session(
-        project_id, expected_sequence=5,
+        project_id, expected_sequence=8,
         idempotency_key="restore-session-" + uuid.uuid4().hex,
     )
     source = service.get_project_recovery(project_id)
     assert source is not None
     assert len(source["events"]) == 9
     assert len(source["task_evidence"]) == 1
+    assert source["tasks"][0]["status"] == "DONE"
+    assert source["evidence"][0]["verification_status"] == "VERIFIED"
     assert source["recovery"]["latest_session_snapshot_valid"] is True
+    assert source["recovery"]["history"]["integrity"]["valid"] is True
 
     subprocess.run(
-        ["pg_dump", "--format=custom",
-         "--file", str(backup_path), admin_dsn],
+        ["pg_dump", "--format=custom", "--file", str(backup_path), admin_dsn],
         check=True, capture_output=True, text=True, timeout=60,
     )
     assert backup_path.is_file() and backup_path.stat().st_size > 0
@@ -67,11 +84,9 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(restored_db)))
     restore_dsn = make_conninfo(admin_dsn, dbname=restored_db)
     try:
-        # Keep the test explicit that the restore is isolated from the source DB.
         assert conninfo_to_dict(restore_dsn)["dbname"] == restored_db
         subprocess.run(
-            ["pg_restore", "--exit-on-error",
-             "--dbname", restore_dsn, str(backup_path)],
+            ["pg_restore", "--exit-on-error", "--dbname", restore_dsn, str(backup_path)],
             check=True, capture_output=True, text=True, timeout=120,
         )
         restored_runtime = make_conninfo(runtime_dsn, dbname=restored_db)
