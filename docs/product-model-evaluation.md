@@ -55,7 +55,7 @@ Scores are directional architecture judgement, not measured benchmarks. 1 = poor
 | Low initial operations complexity | 3 | 5 | 3 | 2 |
 | Low migration complexity | 3 | 5 | 3 | 2 |
 | Commercial product scalability | 4 | 1 | 2 | 5 |
-| **Weighted result (out of 190)** | | **57** | **129** | **174** |
+| **Weighted result (out of 190)** | | **86** | **120** | **172** |
 
 The scores do not prove product-market fit. Model B may be preferable if this is explicitly internal-only. Model A is preferable only if individual ownership and private use are the intended product and collaboration is not core.
 
