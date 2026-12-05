@@ -114,6 +114,7 @@ jobs:
       - name: Verify actual Compose runtime, recreation, RLS and backup restore
         env:
           COMPOSE_ACCEPTANCE_LOG: test-results/compose-runtime.log
+          COMPOSE_ACCEPTANCE_MODE: "1"
         run: |
           mkdir -p test-results
           sh -n scripts/backup.sh
