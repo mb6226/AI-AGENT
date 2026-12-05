@@ -27,6 +27,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL_FILE: /run/secrets/migration_database_url
+      PM_M1_BACKUP_PATH: /var/backups/pre-m1.dump
+    volumes:
+      - ./backups:/var/backups
     secrets:
       - migration_database_url
     command: ["sh", "scripts/migrate.sh"]
