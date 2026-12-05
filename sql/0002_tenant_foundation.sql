@@ -190,7 +190,7 @@ BEGIN
     UPDATE pm.project_members SET tenant_id=v_tenant;
     UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
   END IF;
-END $;
+END $$;
 
 ALTER TABLE pm.projects ENABLE TRIGGER USER;
 ALTER TABLE pm.project_members ENABLE TRIGGER USER;
@@ -824,7 +824,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'A tenant/Project table lacks ENABLE+FORCE ROW LEVEL SECURITY';
   END IF;
-END $;
+END $$;
 
 -- Security review guard: every SECURITY DEFINER function must be owned by the
 -- non-login, NOBYPASSRLS migration/function role and pin search_path.
