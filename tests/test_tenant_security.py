@@ -353,11 +353,16 @@ def test_database_security_posture_table_owners_bypassrls_and_definers(
         assert role_map["pm_verifier"] == (False, False, False)
 
         unsafe_logins = conn.execute(
-            """SELECT rolname FROM pg_roles r
-                WHERE (pg_has_role(r.oid,'pm_runtime','member')
-                    OR pg_has_role(r.oid,'pm_verifier','member'))
-                  AND (rolsuper OR rolbypassrls)
-                  AND rolname NOT IN ('pm_runtime','pm_verifier')"""
+            """WITH RECURSIVE app_members(oid) AS (
+                   SELECT oid FROM pg_roles WHERE rolname IN ('pm_runtime','pm_verifier')
+                   UNION
+                   SELECT m.member FROM pg_auth_members m
+                     JOIN app_members a ON a.oid=m.roleid
+                 )
+                 SELECT r.rolname FROM pg_roles r
+                   JOIN app_members a ON a.oid=r.oid
+                  WHERE r.rolname NOT IN ('pm_runtime','pm_verifier')
+                    AND (r.rolsuper OR r.rolbypassrls)"""
         ).fetchall()
         assert unsafe_logins == []
 
