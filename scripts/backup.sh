@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Read a secret file without allowing shell diagnostics to echo its contents.
 if [ -n "${DATABASE_URL_FILE:-}" ]; then
   if [ ! -r "$DATABASE_URL_FILE" ]; then
     echo "Backup configuration error: DATABASE_URL_FILE is not readable" >&2
@@ -23,17 +22,20 @@ if ! mkdir -p "$(dirname "$DEST")"; then
   exit 2
 fi
 umask 077
+TMP="${DEST}.tmp.$$"
+trap 'rm -f "$TMP"' EXIT HUP INT TERM
 # Suppress pg_dump diagnostics because connection errors can contain details
-# about the supplied connection string. A failed partial archive is removed.
-if ! pg_dump --format=custom --no-owner --no-acl --file "$DEST" "$DATABASE_URL" 2>/dev/null; then
-  rm -f "$DEST"
+# about the supplied connection string. Never replace a prior good backup with
+# a partial archive.
+if ! pg_dump --format=custom --no-owner --no-acl --file "$TMP" "$DATABASE_URL" 2>/dev/null; then
   echo "Backup failed: pg_dump returned a non-zero status; connection details were suppressed" >&2
   exit 1
 fi
-if [ ! -s "$DEST" ]; then
-  rm -f "$DEST"
+if [ ! -s "$TMP" ]; then
   echo "Backup failed: pg_dump produced an empty archive" >&2
   exit 1
 fi
-chmod 600 "$DEST"
+chmod 600 "$TMP"
+mv -f "$TMP" "$DEST"
+trap - EXIT HUP INT TERM
 echo "Backup written to $DEST"
