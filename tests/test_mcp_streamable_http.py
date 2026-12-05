@@ -15,7 +15,11 @@ def _tool_payload(result):
     if result.isError:
         raise AssertionError(f"MCP tool returned error: {result.content!r}")
     if getattr(result, "structuredContent", None):
-        return result.structuredContent
+        payload = result.structuredContent
+        # Some SDK response adapters wrap the declared object in a result key.
+        while isinstance(payload, dict) and "project" not in payload and "result" in payload:
+            payload = payload["result"]
+        return payload
     for item in result.content:
         if getattr(item, "type", None) == "text":
             try:
@@ -92,6 +96,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
                             "get_project_memory", arguments={"project_id": project_id}
                         )
                         memory = _tool_payload(memory_result)
+                        assert "project" in memory, f"Unexpected memory payload: {memory!r}"
                         assert str(memory["project"]["id"]) == project_id
                         assert len(memory["events"]) == 1
                         assert memory["events"][0]["event_type"] == "PROJECT_CREATED"
