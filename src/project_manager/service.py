@@ -240,6 +240,56 @@ class ProjectManagerService:
                            event["event_id"], response)
             return response
 
+    def start_task(
+        self, project_id: uuid.UUID, task_id: uuid.UUID, *, expected_sequence: int,
+        idempotency_key: str, correlation_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        """Move a READY task to IN_PROGRESS with its own immutable event."""
+        correlation = correlation_id or uuid.uuid4()
+        request = {"project_id": str(project_id), "task_id": str(task_id),
+                   "expected_sequence": expected_sequence, "target_status": "IN_PROGRESS"}
+        with self._connection() as conn, conn.transaction():
+            replay = self._idempotent(conn, "TASK_START", idempotency_key, request)
+            if replay is not None:
+                return replay
+            actor = self._actor(conn)
+            project = conn.execute("SELECT * FROM pm.projects WHERE id=%s FOR UPDATE",
+                                   (project_id,)).fetchone()
+            if project is None:
+                raise LookupError("project not found or not authorized")
+            if project["memory_sequence"] != expected_sequence:
+                raise ValueError("stale project sequence")
+            task = conn.execute(
+                "SELECT * FROM pm.tasks WHERE project_id=%s AND id=%s FOR UPDATE",
+                (project_id, task_id),
+            ).fetchone()
+            if task is None:
+                raise LookupError("task not found")
+            if task["status"] != "READY":
+                raise ValueError("only READY tasks can be started")
+            before = self._state(conn, "tasks", task_id)
+            conn.execute(
+                """UPDATE pm.tasks SET status='IN_PROGRESS',version=version+1
+                   WHERE project_id=%s AND id=%s""",
+                (project_id, task_id),
+            )
+            after = self._state(conn, "tasks", task_id)
+            event = self._event(
+                conn, project_id=project_id, event_type="TASK_STATUS_CHANGED",
+                aggregate_type="TASK", aggregate_id=task_id,
+                aggregate_version=task["version"] + 1, actor_id=actor,
+                expected_sequence=expected_sequence, after_state=after,
+                before_state=before, idempotency_key=f"TASK_START:{idempotency_key}",
+                correlation_id=correlation,
+                payload_extra={"from_status": "READY", "to_status": "IN_PROGRESS"},
+            )
+            response = {"task_id": str(task_id), "event_id": str(event["event_id"]),
+                        "project_sequence": event["project_sequence"],
+                        "version": task["version"] + 1, "status": "IN_PROGRESS"}
+            self._complete(conn, "TASK_START", idempotency_key, project_id,
+                           event["event_id"], response)
+            return response
+
     def complete_task(
         self, project_id: uuid.UUID, task_id: uuid.UUID, evidence_id: uuid.UUID, *,
         expected_sequence: int, idempotency_key: str,
