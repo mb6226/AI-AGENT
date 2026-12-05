@@ -446,12 +446,12 @@ FOR EACH ROW EXECUTE FUNCTION pm.validate_tenant_owner_final();
 CREATE FUNCTION pm.touch_tenant_updated_at()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pm,pg_temp
-AS $
+AS $$
 BEGIN
   NEW.updated_at:=clock_timestamp();
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER trg_tenants_touch_updated_at
 BEFORE UPDATE ON pm.tenants
 FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
