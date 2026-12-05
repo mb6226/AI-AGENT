@@ -60,6 +60,7 @@ The MCP resource server validates at minimum:
 - Authorized client identity (azp/client_id) where the provider and token format expose it.
 - Required scopes for the requested operation.
 - Token type and profile according to the selected provider's documented access-token format.
+- A stable subject for application identity mapping. Prefer a signed access-token subject claim. If access tokens are opaque, use authenticated token introspection that returns the authoritative issuer and subject. If neither mechanism supplies a trustworthy subject, a broker must mint a resource-specific user-bound token; do not infer identity from email or from an ID token that ChatGPT does not send to the resource server.
 - Tenant context only when signed by the trusted issuer; database membership must still confirm it.
 
 Do not accept an ID token, a token for another API, a token from an untrusted issuer, or a token passed through from an unrelated upstream service. Never put bearer tokens in URLs.
