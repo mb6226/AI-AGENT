@@ -27,19 +27,35 @@ def provision_test_identities():
         with conn.transaction():
             conn.execute("SET LOCAL ROLE pm_migrator")
             users = {}
-            for role, kind in ((runtime_user, "RUNTIME"), (verifier_user, "VERIFIER"),
-                               (other_user, "RUNTIME")):
-                user_id = uuid.uuid4()
-                conn.execute(
-                    "INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject) VALUES(%s,%s,%s)",
-                    (user_id, "https://tests.invalid", role),
-                )
+            owner_user_id = uuid.uuid4()
+            conn.execute(
+                "INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject) VALUES(%s,%s,%s)",
+                (owner_user_id, "https://tests.invalid", runtime_user),
+            )
+            # Runtime and verifier logins are separate capabilities for the
+            # same authenticated actor; the verifier does not become a new
+            # project member merely by having a database login.
+            for role, user_id, kind in (
+                (runtime_user, owner_user_id, "RUNTIME"),
+                (verifier_user, owner_user_id, "VERIFIER"),
+            ):
                 conn.execute(
                     """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
                        VALUES(%s,%s,%s)""",
                     (role, user_id, kind),
                 )
                 users[role] = user_id
+            other_user_id = uuid.uuid4()
+            conn.execute(
+                "INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject) VALUES(%s,%s,%s)",
+                (other_user_id, "https://tests.invalid", other_user),
+            )
+            conn.execute(
+                """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
+                   VALUES(%s,%s,'RUNTIME')""",
+                (other_user, other_user_id),
+            )
+            users[other_user] = other_user_id
     os.environ["PM_RUNTIME_DSN"] = admin_dsn.replace("postgres:postgres@", f"{runtime_user}:runtime-test-password@")
     os.environ["PM_VERIFIER_DSN"] = admin_dsn.replace("postgres:postgres@", f"{verifier_user}:verifier-test-password@")
     os.environ["PM_OTHER_DSN"] = admin_dsn.replace("postgres:postgres@", f"{other_user}:other-test-password@")
