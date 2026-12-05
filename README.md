@@ -93,11 +93,16 @@ project membership and operation authorization.
 ### MCP tools
 
 The endpoint currently exposes:
-- `create_project`, `get_project_memory`
+- `create_project`, `update_project`, `get_project_memory`, `get_project_overview`
+- `create_objective`
 - `create_session`, `recover_session`
 - `create_task`, `start_task`, `complete_task`
 - `create_decision`
 - `register_evidence`, `verify_evidence`
+
+The current schema has objectives but no dedicated milestones table or milestone
+lifecycle. Milestones are therefore not advertised as a supported resource yet;
+adding them requires a separate migration and event/authorization coverage.
 
 Every operation delegates to the existing service and database authorization.
 The verifier operation uses the separately configured verifier LOGIN.
