@@ -65,7 +65,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
             ) as http_client:
                 async with streamable_http_client(
                     endpoint, http_client=http_client
-                ) as (read_stream, write_stream):
+                ) as (read_stream, write_stream, _session_id):
                     async with ClientSession(read_stream, write_stream) as client:
                         initialized = await client.initialize()
                         assert initialized.serverInfo.name == "ai-project-manager"
