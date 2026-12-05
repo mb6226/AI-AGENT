@@ -44,7 +44,7 @@ jobs:
       - name: Install PostgreSQL 16 client utilities for backup/restore verification
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client
       - name: Apply actual PostgreSQL migration
         run: |
           sh scripts/migrate.sh
