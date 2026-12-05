@@ -65,6 +65,15 @@ def verify_evidence(project_id: str, evidence_id: str, expected_sequence: int,
 
 
 @mcp.tool()
+def start_task(project_id: str, task_id: str, expected_sequence: int, idempotency_key: str) -> dict:
+    """Start a READY task using an explicit IN_PROGRESS transition."""
+    return service.start_task(__import__("uuid").UUID(project_id),
+                              __import__("uuid").UUID(task_id),
+                              expected_sequence=expected_sequence,
+                              idempotency_key=idempotency_key)
+
+
+@mcp.tool()
 def complete_task(project_id: str, task_id: str, evidence_id: str,
                   expected_sequence: int, idempotency_key: str) -> dict:
     """Complete a task only when verified completion-proof evidence is linked."""
