@@ -45,6 +45,7 @@ class ProjectManagerService:
         allowed = {
             "projects": "memory_sequence,last_event_hash,created_at",
             "sessions": "created_at",
+            "objectives": "created_at",
             "tasks": "created_at",
             "decisions": "created_at",
             "evidence": "created_at",
