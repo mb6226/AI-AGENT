@@ -76,7 +76,8 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
 
                         discovered = await client.list_tools()
                         names = {tool.name for tool in discovered.tools}
-                        assert {"create_project", "get_project_memory", "create_session",
+                        assert {"create_project", "update_project", "get_project_memory",
+                                "get_project_overview", "create_objective", "create_session",
                                 "create_task", "create_decision", "recover_session"} <= names
 
                         slug = "mcp-" + uuid.uuid4().hex[:12]
@@ -101,11 +102,45 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
                         assert len(memory["events"]) == 1
                         assert memory["events"][0]["event_type"] == "PROJECT_CREATED"
 
+                        objective_result = await client.call_tool(
+                            "create_objective",
+                            arguments={
+                                "project_id": project_id,
+                                "title": "Deliver MCP vertical slice",
+                                "description": "Persist and retrieve project objectives",
+                                "expected_sequence": 1,
+                                "idempotency_key": "mcp-objective-" + uuid.uuid4().hex,
+                            },
+                        )
+                        objective = _tool_payload(objective_result)
+                        assert objective["version"] == 1
+
+                        update_result = await client.call_tool(
+                            "update_project",
+                            arguments={
+                                "project_id": project_id,
+                                "expected_version": 1,
+                                "name": "MCP protocol integration updated",
+                                "description": "Updated through MCP with event history",
+                                "idempotency_key": "mcp-update-" + uuid.uuid4().hex,
+                            },
+                        )
+                        updated = _tool_payload(update_result)
+                        assert updated["version"] == 2
+
+                        overview_result = await client.call_tool(
+                            "get_project_overview", arguments={"project_id": project_id}
+                        )
+                        overview = _tool_payload(overview_result)
+                        assert len(overview["objectives"]) == 1
+                        assert len(overview["events"]) == 3
+                        assert overview["project"]["name"] == "MCP protocol integration updated"
+
                         session_result = await client.call_tool(
                             "create_session",
                             arguments={
                                 "project_id": project_id,
-                                "expected_sequence": 1,
+                                "expected_sequence": 3,
                                 "idempotency_key": "mcp-session-" + uuid.uuid4().hex,
                             },
                         )
@@ -119,7 +154,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
                         )
                         recovered = _tool_payload(recovery_result)
                         assert recovered["snapshot_id"] == session["snapshot_id"]
-                        assert recovered["state_json"]["memory_sequence"] == 1
+                        assert recovered["state_json"]["memory_sequence"] == 3
                         return project_id
 
         project_id = asyncio.run(exercise_protocol())
@@ -128,6 +163,7 @@ def test_streamable_http_mcp_initializes_discovers_and_invokes_postgres_tools(
         persisted = mcp_server.service.get_project_memory(uuid.UUID(project_id))
         assert persisted is not None
         assert persisted["project"]["slug"].startswith("mcp-")
+        assert persisted["project"]["name"] == "MCP protocol integration updated"
     finally:
         server.should_exit = True
         thread.join(timeout=10)
