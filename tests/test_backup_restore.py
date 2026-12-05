@@ -96,6 +96,7 @@ def test_pg_dump_restore_preserves_project_history_and_session_recovery(
         assert recovered["recovery"]["latest_session"]["session_id"] == session["session_id"]
         assert recovered["recovery"]["latest_session"]["snapshot_id"] == session["snapshot_id"]
         assert recovered["recovery"]["latest_session_snapshot_valid"] is True
+        assert recovered["recovery"]["history"]["integrity"]["valid"] is True
         assert recovered["continuation_summary"] == source["continuation_summary"]
     finally:
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
