@@ -503,9 +503,14 @@ class ProjectManagerService:
             project = conn.execute("SELECT * FROM pm.projects WHERE id=%s", (project_id,)).fetchone()
             if project is None:
                 return None
+            # PostgreSQL bytea values must be encoded before crossing the
+            # JSON/MCP boundary; raw bytes are not valid UTF-8 JSON strings.
+            if project.get("last_event_hash") is not None:
+                project["last_event_hash"] = project["last_event_hash"].hex()
             events = conn.execute(
                 """SELECT event_id,project_sequence,event_type,aggregate_type,aggregate_id,
-                          aggregate_version,actor_user_id,payload,after_state,event_hash,recorded_at
+                          aggregate_version,actor_user_id,payload,after_state,
+                          encode(event_hash,'hex') AS event_hash,recorded_at
                    FROM pm.memory_events WHERE project_id=%s ORDER BY project_sequence""",
                 (project_id,),
             ).fetchall()
