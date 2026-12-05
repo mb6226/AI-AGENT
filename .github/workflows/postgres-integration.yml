@@ -41,10 +41,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]"
-      - name: Install PostgreSQL 16 client utilities for backup/restore verification
+      - name: Configure PostgreSQL 16 backup/restore client wrappers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          mkdir -p "$RUNNER_TEMP/pg16-bin"
+          cat > "$RUNNER_TEMP/pg16-bin/pg_dump" <<'EOF'
+          #!/bin/sh
+          exec docker run --rm --network host -v /tmp:/tmp postgres:16 pg_dump "$@"
+          EOF
+          cat > "$RUNNER_TEMP/pg16-bin/pg_restore" <<'EOF'
+          #!/bin/sh
+          exec docker run --rm --network host -v /tmp:/tmp postgres:16 pg_restore "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/pg16-bin/pg_dump" "$RUNNER_TEMP/pg16-bin/pg_restore"
+          echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
+          docker run --rm postgres:16 pg_dump --version
+          docker run --rm postgres:16 pg_restore --version
       - name: Apply actual PostgreSQL migration
         run: |
           sh scripts/migrate.sh
