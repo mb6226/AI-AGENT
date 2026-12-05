@@ -118,7 +118,7 @@ def test_tenant_project_boundary_roles_and_cross_tenant_constraints(provision_te
     viewable = uuid.UUID(viewable_result["project_id"])
     _seed_project_member(admin_dsn, tenant_a, viewable, outsider_id, owner_id, "VIEWER")
     assert outsider.get_project_memory(viewable) is not None
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+    with pytest.raises(LookupError):
         outsider.create_task(
             viewable, "Viewer must not write", expected_sequence=1,
             idempotency_key="viewer-write-" + uuid.uuid4().hex,
