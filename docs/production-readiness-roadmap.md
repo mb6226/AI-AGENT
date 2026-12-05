@@ -1,7 +1,8 @@
 # Production Identity and ChatGPT Connectivity Roadmap
 
-**Status:** DESIGN ROADMAP — implementation has not started  
+**Status:** M1 tenant-aware database foundation IMPLEMENTED AND CI-VERIFIED; M2+ production multi-user connectivity remains BACKLOG  
 **Design baseline:** `3e99da59b0a0e2854e677774818ca7e55f4960af`  
+**M1 implementation start:** `04fd872643db902d8f0ba6636ce1ca0e91df24fd`  
 **Scope guard:** No OAuth implementation, public deployment, cloud resource, hosting spend, ELIOT change, or DEC-01 through DEC-05 decision is included in this milestone.
 
 ## 1. Target outcome
@@ -14,28 +15,31 @@ The source of truth remains PostgreSQL. ChatGPT conversation memory is never a s
 
 ### Verified capabilities
 
-- PostgreSQL-backed projects, users, database identity mappings, project memberships and RLS.
-- Project owner established from database-derived actor at creation.
-- Project roles OWNER, EDITOR and VIEWER in the schema.
-- Separate runtime/verifier database capabilities.
-- Immutable event history and sequence/hash chain.
-- Persistent project sessions and immutable snapshots.
-- Recovery endpoint returning projections, event history, relationships and snapshot integrity.
-- Streamable HTTP MCP transport and static deployment-scoped bearer middleware.
-- Compose startup, persistence across application/PostgreSQL container recreation, RLS tests and backup/restore have passed the previous CI milestone.
+- PostgreSQL-backed projects, users and database identity mappings.
+- Database actor remains derived from PostgreSQL session_user through pm.database_identities.
+- Tenant entities, Tenant Memberships and append-only tenant audit events.
+- Projects have one immutable tenant_id association; human owner_user_id remains separate.
+- Project Memberships are tenant-bound, support OWNER/EDITOR/VIEWER and active/revoked status.
+- Tenant and Project authorization are enforced by PostgreSQL RLS, including FORCE ROW LEVEL SECURITY on user/tenant/project-owned data.
+- Child data, events, snapshots, sessions, Evidence, relationships and idempotency records are protected by Project Membership and Tenant status.
+- Existing event IDs, sequences, hashes, timestamps, actor attribution, Evidence and Snapshots survive the M1 migration unchanged.
+- Single-user bootstrap is allowed only when exactly one enabled RUNTIME database identity is established; ambiguous legacy ownership fails closed.
+- Project creation resolves or validates a tenant through the authenticated database identity.
+- Existing MCP project tools continue to rely on PostgreSQL authorization.
+- PostgreSQL integration and full Compose persistence/backup/restore acceptance are green.
 
-### Known gaps that block multi-user production
+### Known gaps that still block multi-user production
 
 - No OAuth 2.1 authorization server integration, OIDC login flow, JWKS validation or protected-resource metadata.
 - Static bearer middleware is bound to one configured database LOGIN and is not a multi-user credential model.
 - ProjectManagerService reads process-wide runtime/verifier DSNs; it has no request-scoped principal/connection resolver.
-- No tenant table or tenant-aware RLS.
-- No user invitation, tenant membership administration, project membership lifecycle or owner transfer API.
-- No dedicated accessible-project listing tool.
+- No tenant/project membership administration API, invitation lifecycle, accessible-project listing or Project Owner transfer API.
+- No independent human Evidence Reviewer governance.
 - No bounded/cursor-based event-history API.
 - Recovery does not independently recompute every event hash from its canonical content.
 - No actual ChatGPT OAuth connector test or verified refresh-token behavior.
 - No public HTTPS domain, production host, OAuth client registration or provider credentials.
+- No independent external security review of the M1 RLS/function boundary yet.
 
 Do not bypass these gaps with a shared service token, shared database login, client-supplied user ID, or an untrusted PostgreSQL session variable.
 
@@ -74,60 +78,48 @@ Decide and record:
 ### M0.5 — Product model and tenant policy approval gate
 
 **Priority:** P0  
-**Status:** BLOCKED — product-owner approval required  
+**Status:** APPROVED FOR MODEL C CORE SEMANTICS (2026-12-06); other recommendations remain unresolved  
 **Dependencies:** M0 architecture package
 
-Before M1 schema work begins, the product owner must explicitly approve the target product model (A personal, B internal/team, or C B2B SaaS), tenant ownership semantics, multiple-tenant membership, one-tenant-per-project, explicit project membership, tenant-admin boundaries, project ownership transfer, tenant suspension/deletion, and the initial bootstrap tenant. The recommendation package is in:
+The product owner explicitly approved Model C and the core principles recorded in docs/product-architecture-decisions.md: one Tenant per organization, Tenant-owned Projects, one Tenant per Project, a named human Project Owner, multi-Tenant human membership, explicit Project Membership, no initial cross-Tenant Project Membership, no automatic Project content access for Tenant Administrators, PostgreSQL RLS as the final authorization boundary, and preservation of Project history through membership/ownership changes.
 
-- docs/product-model-evaluation.md
-- docs/product-architecture-decisions.md
-- docs/tenant-and-project-authorization-model.md
-- docs/evidence-verification-governance.md
-- docs/m1-implementation-specification.md
-- docs/pre-m1-open-questions-and-risks.md
-
-No recommendation is approved by this roadmap. M1 must not start until the product owner records an explicit decision. If Model A or B is selected, redesign M1 scope rather than implementing a B2B tenant model by assumption.
+This approval does not approve provider selection, OAuth, invitations, owner-transfer workflows, independent Evidence Reviewer governance, billing, hosting or other unlisted recommendations. Those remain RECOMMENDED or UNRESOLVED.
 
 **Acceptance criteria:**
 
-1. Product owner selects Model A, B or C in writing.
-2. Tenant/project ownership and membership semantics are explicitly approved or amended.
-3. Existing-project bootstrap tenant and ownership mapping are confirmed.
-4. Evidence review policy is accepted as future scope or separately approved.
-5. Security owner reviews the proposed tenant/RLS boundary and M1 negative-test plan.
+1. Product owner selects Model C and records the core semantics in writing — **PASS**.
+2. Tenant/project ownership and membership semantics for M1 — **PASS**.
+3. Existing-project bootstrap strategy uses trusted DB identity and fails closed on ambiguity — **IMPLEMENTED AND TESTED**.
+4. Evidence review policy remains future scope — **NOT APPROVED / NOT IMPLEMENTED**.
+5. M1 RLS boundary and negative-test plan — **IMPLEMENTED; independent external review remains a production gate**.
 
-**Exit gate:** Product architecture decisions are explicitly approved; otherwise M1 remains blocked.
+**Exit gate:** Satisfied for the approved M1 database foundation. Unapproved recommendations remain open and must not be inferred from this approval.
 
-### M1 — Tenant and membership data model
+### M1 — Tenant Schema and Tenant-aware RLS foundation
 
 **Priority:** P0  
-**Status:** BACKLOG  
-**Dependencies:** M0, M0.5 product approval gate
+**Status:** IMPLEMENTED AND CI-VERIFIED (database foundation); independent external security review remains outstanding  
+**Dependencies:** M0, M0.5 core product approval
 
-Add a new versioned migration; never edit applied migration 0001.
+Implemented in the forward-only migration sql/0002_tenant_foundation.sql and the application integration:
 
-Implement:
+- tenants, tenant_memberships, tenant_audit_events and protected bootstrap metadata.
+- tenant_id on projects and project_members; composite foreign keys prevent cross-tenant membership/reference relationships.
+- Human owner_user_id remains distinct from durable Tenant ownership.
+- Tenant roles TENANT_OWNER/TENANT_ADMIN/TENANT_MEMBER and Project roles OWNER/EDITOR/VIEWER.
+- Revocation-aware Tenant and Project Membership state; tenant suspension/deletion lifecycle states fail closed.
+- Tenant-aware FORCE RLS across Projects, Memberships, Objectives, Tasks, Decisions, Events, Sessions, Snapshots, Evidence, references and Idempotency records.
+- Project reads require active Tenant membership and explicit Project Membership; writes additionally require OWNER/EDITOR.
+- Tenant Admin/Owner roles do not automatically grant Project content access.
+- Project creation resolves or validates tenant association through the database-authenticated actor.
+- Existing-data preflight, backup, transactional migration, fail-closed ambiguity handling, rollback/recovery and pre/post-M1 restore tests.
+- Table ownership, BYPASSRLS, SECURITY DEFINER, direct grants, views and authorized write paths reviewed and tested.
 
-- tenants and tenant_members.
-- tenant_id on projects and tenant-aware foreign keys/indexes.
-- Tenant-aware RLS predicates in addition to project_members.
-- Tenant roles and explicit project roles.
-- Invitations, acceptance, membership revocation and role changes.
-- Audited owner transfer with acceptance by the new owner.
-- Account enabled/disabled and identity-link lifecycle fields as required by the approved model.
-- Backfill/bootstrap plan for existing projects and users.
+**Not included in M1:** invitation delivery, tenant/project membership administration APIs, Project Owner transfer, independent human Evidence Reviewer governance, request-scoped identity routing, OAuth, public deployment or billing. These remain later milestones. No existing project/event/history identifiers are rewritten.
 
-**Acceptance criteria:**
+**Verification:** PostgreSQL integration 16/16 passed with 0 skipped; full Compose runtime/persistent-volume acceptance 1/1 passed with 0 skipped in the latest green run. See [M1 implementation report](m1-implementation-report.md) and [M1 security review](m1-security-review.md).
 
-1. Migration is repeatable/idempotent under the project's migration policy and has a rollback/forward-recovery plan.
-2. Existing projects are assigned to a documented initial tenant without changing their internal project IDs or event history.
-3. Tests prove tenant and project membership are both required.
-4. OWNER/EDITOR/VIEWER permissions pass positive and negative tests.
-5. Cross-tenant reads/writes fail even when a caller knows the project UUID.
-6. Owner transfer preserves exactly one owner and records an immutable event.
-7. No runtime role can read/write identity mapping or bypass RLS.
-
-**Exit gate:** Multi-tenant isolation proven at the database layer before OAuth enables multiple users.
+**Exit gate:** M1 database foundation is implemented and CI-verified. Production multi-user onboarding remains blocked on independent security review and M2/M3.
 
 ### M2 — Trusted user provisioning and database identity router
 
@@ -398,14 +390,12 @@ The program is not complete when OAuth login merely succeeds. It is complete onl
 
 ## 8. Scope and status
 
-**VERIFIED:** Existing single-actor PostgreSQL/MCP/Compose implementation and its previous CI acceptance.
+**IMPLEMENTED AND VERIFIED:** M1 Tenant Schema and Tenant-aware RLS database foundation, existing-data migration, Project creation tenant resolution, PostgreSQL adversarial tests and full Compose backup/restore acceptance.
 
-**DESIGNED:** Identity architecture, OAuth/OIDC responsibilities, tenant/project authorization model, ChatGPT connection boundary, cross-conversation recovery, threat model and ordered implementation roadmap.
+**IMPLEMENTED BUT NOT FULLY VERIFIED:** Repository-level security review; independent external security review is still required before production multi-tenant onboarding.
 
-**ASSUMED:** A supported ChatGPT custom MCP client can interoperate with the selected future OAuth provider. This must be tested, not presumed.
+**REQUIRES FUTURE MILESTONE:** M2 request-scoped database identity routing and per-user credential lifecycle; M3 OAuth/OIDC Resource Server and actual ChatGPT compatibility; M4 tenant/project collaboration APIs and owner transfer; M5 cross-conversation recovery/pagination improvements; M6+ approved hosting/deployment.
 
-**NOT IMPLEMENTED:** Every OAuth, tenant, multi-user routing, collaboration, project discovery/pagination and production security feature listed in the milestones.
+**NOT IMPLEMENTED:** OAuth, public HTTPS deployment, invitations, tenant/project membership administration APIs, Project Owner transfer, independent human Evidence Reviewer governance, billing and production hosting.
 
-**NOT TESTED:** Actual ChatGPT connection, real provider authorization, refresh/revocation behavior, multi-user tenant isolation in a hosted deployment and production deployment.
-
-No hosting provider, domain, cloud resource, provider credential, recurring spend or public deployment is selected or created in this design milestone.
+No hosting provider, domain, cloud resource, provider credential, recurring spend or public deployment was selected or created in M1. DEC-01 through DEC-05 and ELIOT remain unchanged.
