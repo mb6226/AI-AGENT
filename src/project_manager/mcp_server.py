@@ -9,9 +9,12 @@ a separate database identity/connection per actor before routing requests.
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +23,26 @@ from mcp.server.fastmcp import FastMCP
 from .service import ProjectManagerService
 
 logger = logging.getLogger("ai_project_manager.mcp")
+
+
+def _secret_setting(name: str) -> str:
+    file_path = os.environ.get(f"{name}_FILE")
+    value = Path(file_path).read_text(encoding="utf-8").strip() if file_path else os.environ.get(name, "")
+    return value
+
+
+class JsonLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
 
 service = ProjectManagerService()
 mcp = FastMCP("ai-project-manager")
@@ -35,7 +58,7 @@ def _invoke(tool_name: str, operation: Callable[[], Any]) -> Any:
         raise
     except Exception:
         logger.exception("mcp_tool_failed tool=%s", tool_name)
-        raise
+        raise RuntimeError("Internal project manager error; consult server logs") from None
     logger.info("mcp_tool_succeeded tool=%s", tool_name)
     return result
 
@@ -226,7 +249,7 @@ class BearerTokenMiddleware:
 
 def create_app() -> Any:
     """Build the authenticated Streamable HTTP ASGI application."""
-    token = os.environ.get("PM_MCP_BEARER_TOKEN", "")
+    token = _secret_setting("PM_MCP_BEARER_TOKEN")
     if len(token) < 32:
         raise RuntimeError("PM_MCP_BEARER_TOKEN must be configured with at least 32 characters")
     inner = mcp.streamable_http_app()
@@ -239,7 +262,18 @@ def main() -> None:
 
     host = os.environ.get("PM_MCP_HOST", "127.0.0.1")
     port = int(os.environ.get("PM_MCP_PORT", "8000"))
-    uvicorn.run(create_app(), host=host, port=port, log_level=os.environ.get("LOG_LEVEL", "info"))
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonLogFormatter())
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
+    try:
+        uvicorn.run(create_app(), host=host, port=port,
+                    log_level=os.environ.get("LOG_LEVEL", "info").lower(),
+                    log_config=None, timeout_graceful_shutdown=25)
+    finally:
+        service.close() if hasattr(service, "close") else None
 
 
 if __name__ == "__main__":
