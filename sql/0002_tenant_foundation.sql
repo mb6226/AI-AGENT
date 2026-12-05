@@ -39,6 +39,7 @@ CREATE TABLE pm.tenant_memberships (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+  updated_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
   revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
   revoked_at timestamptz,
   PRIMARY KEY (tenant_id,user_id),
@@ -74,6 +75,44 @@ REVOKE ALL ON pm.tenant_bootstrap_state FROM PUBLIC,pm_runtime,pm_verifier;
 
 ALTER TABLE pm.projects ADD COLUMN tenant_id uuid;
 ALTER TABLE pm.project_members ADD COLUMN tenant_id uuid;
+
+-- Preserve the exact historical aggregate representation: tenant_id is
+-- authorization metadata, not a retroactive change to Project event payloads.
+CREATE OR REPLACE FUNCTION pm.aggregate_state(p_project uuid,p_type text,p_id uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,pm,pg_temp
+AS $
+DECLARE v jsonb;
+BEGIN
+  CASE p_type
+    WHEN 'PROJECT' THEN
+      SELECT to_jsonb(x)-ARRAY['memory_sequence','last_event_hash','created_at','tenant_id']
+        INTO v FROM pm.projects x WHERE x.id=p_id AND x.id=p_project;
+    WHEN 'SESSION' THEN
+      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.sessions x
+       WHERE x.id=p_id AND x.project_id=p_project;
+    WHEN 'OBJECTIVE' THEN
+      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.objectives x
+       WHERE x.id=p_id AND x.project_id=p_project;
+    WHEN 'DECISION' THEN
+      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.decisions x
+       WHERE x.id=p_id AND x.project_id=p_project;
+    WHEN 'TASK' THEN
+      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.tasks x
+       WHERE x.id=p_id AND x.project_id=p_project;
+    WHEN 'EVIDENCE' THEN
+      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.evidence x
+       WHERE x.id=p_id AND x.project_id=p_project;
+    ELSE RAISE EXCEPTION 'UNKNOWN_AGGREGATE_TYPE';
+  END CASE;
+  RETURN v;
+END;
+$;
+
+-- Legacy data updates must not invoke application-actor guards: the migration
+-- runs under the trusted administrator, not an end-user session_user.
+ALTER TABLE pm.projects DISABLE TRIGGER USER;
+ALTER TABLE pm.project_members DISABLE TRIGGER USER;
 
 -- Deterministic legacy bootstrap. Existing project ownership is accepted only
 -- when every project has the same owner and that owner is backed by exactly
@@ -126,7 +165,10 @@ BEGIN
     UPDATE pm.project_members SET tenant_id=v_tenant;
     UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
   END IF;
-END $$;
+END $;
+
+ALTER TABLE pm.projects ENABLE TRIGGER USER;
+ALTER TABLE pm.project_members ENABLE TRIGGER USER;
 
 ALTER TABLE pm.projects
   ALTER COLUMN tenant_id SET NOT NULL,
@@ -323,7 +365,11 @@ SET search_path=pg_catalog,pm,pg_temp
 AS $$
 DECLARE v_tenant uuid;
 BEGIN
-  v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id,NEW.id,OLD.id);
+  IF TG_TABLE_NAME='tenants' THEN
+    v_tenant:=COALESCE(NEW.id,OLD.id);
+  ELSE
+    v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
+  END IF;
   IF EXISTS (SELECT 1 FROM pm.tenants WHERE id=v_tenant AND status='ACTIVE')
      AND NOT EXISTS (
        SELECT 1 FROM pm.tenant_memberships
@@ -451,8 +497,10 @@ USING (pm.has_project_role(id,pm.authenticated_actor(),
                            ARRAY['OWNER','EDITOR','VIEWER']));
 CREATE POLICY projects_function_owner_bootstrap_read ON pm.projects
 FOR SELECT TO pm_migrator
-USING (owner_user_id=pm.authenticated_actor()
-       AND pm.is_active_tenant_member(tenant_id));
+USING ((owner_user_id=pm.authenticated_actor()
+        AND pm.is_active_tenant_member(tenant_id))
+       OR pm.has_project_role(id,pm.authenticated_actor(),
+                              ARRAY['OWNER','EDITOR','VIEWER']));
 CREATE POLICY projects_owner_insert ON pm.projects
 FOR INSERT TO pm_runtime,pm_migrator
 WITH CHECK (owner_user_id=pm.require_runtime_identity()
@@ -586,6 +634,9 @@ BEGIN
   ON CONFLICT(user_id,operation,idempotency_key) DO NOTHING;
   SELECT * INTO v_row FROM pm.idempotency_requests
    WHERE user_id=v_actor AND operation=p_operation AND idempotency_key=p_key FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'IDEMPOTENCY_RECORD_NOT_ACCESSIBLE' USING ERRCODE='42501';
+  END IF;
   IF v_row.request_sha256<>p_request_hash THEN
     RAISE EXCEPTION 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' USING ERRCODE='23505';
   END IF;
