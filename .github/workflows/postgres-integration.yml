@@ -92,3 +92,41 @@ jobs:
           path: test-results/junit.xml
           if-no-files-found: warn
           retention-days: 14
+
+  compose-runtime:
+    name: Full Compose runtime and persistent-volume acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package and MCP acceptance dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+      - name: Verify actual Compose runtime, recreation, RLS and backup restore
+        env:
+          COMPOSE_ACCEPTANCE_LOG: test-results/compose-runtime.log
+        run: |
+          mkdir -p test-results
+          sh -n scripts/backup.sh
+          python -m compileall -q tests
+          pytest -vv -s tests/test_compose_runtime_acceptance.py \
+            --junitxml=test-results/compose-runtime-junit.xml
+      - name: Publish Compose acceptance logs and JUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-runtime-acceptance
+          path: |
+            test-results/compose-runtime.log
+            test-results/compose-runtime-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
