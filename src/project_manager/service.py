@@ -751,7 +751,10 @@ class ProjectManagerService:
             + ("The latest session snapshot passed its content-hash and event-anchor checks. "
                if latest and snapshot_valid else
                "No valid latest-session snapshot is available. ")
-            + "The full immutable event history and current project projections are included. "
+            + ("The full immutable event history passed sequence and hash-link integrity checks. "
+               if history_integrity_valid else
+               "WARNING: event history completeness or hash-chain integrity checks failed. ")
+            + "Current project projections are included. "
             "Project status and a first-class risk register are not tracked by the current schema."
         )
         return overview
