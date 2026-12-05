@@ -1,6 +1,6 @@
 # Product Architecture Decisions — Pre-M1
 
-**Status:** Product architecture recommendation package; NO PRODUCT-OWNER APPROVALS RECORDED.  
+**Status:** Model C and the core tenant/project principles below are APPROVED by the product owner (2026-12-06). All other recommendations remain recommendations unless separately approved.  
 **Baseline:** 4c32d81389d18f7115009dba88e1b6d49ca26198  
 **Scope:** Product and architecture decisions only. DEC-01 through DEC-05 are unchanged.
 
@@ -12,9 +12,24 @@
 - **UNRESOLVED:** owner decision or evidence still required.
 - **VERIFIED:** repository fact, not approval.
 
+## 1.1 Product-owner approval record — 2026-12-06
+
+The product owner explicitly approved these implementation invariants:
+
+1. Each organization is an independent Tenant and owns its Projects.
+2. Each Project belongs to exactly one Tenant and has a designated human Project Owner.
+3. A human may belong to multiple Tenants.
+4. Tenant membership never implies Project content access; explicit Project Membership is required.
+5. Cross-tenant Project Membership is not supported in the initial version.
+6. Tenant Administrators manage their Tenant but do not automatically access Project content.
+7. PostgreSQL RLS is the authoritative Project authorization boundary.
+8. Project history, decisions, tasks, Evidence and persistent memory remain associated with the Project through membership/ownership changes.
+
+The approval also authorizes the Tenant, Tenant Membership, Project ownership and Project Membership schema and RLS foundation described by M1. It does **not** approve provider selection, OAuth, invitations, owner-transfer workflows, independent Evidence Reviewer governance, billing, hosting or any other unlisted recommendation. Those remain RECOMMENDED or UNRESOLVED.
+
 ## 2. Recommended product model
 
-**RECOMMENDED: B2B multi-tenant SaaS**, with tenant-owned project resources and explicit project membership. The product owner must approve the market and commercial direction before M1 implementation.
+**APPROVED: B2B multi-tenant SaaS (Model C)**, with tenant-owned project resources and explicit project membership. This approval does not approve every supporting recommendation in this document.
 
 ### Tenant and user model
 1. A tenant is a customer organization/workspace and durable owner of its projects and tenant data.
