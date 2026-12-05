@@ -7,6 +7,11 @@ import pytest
 
 @pytest.fixture(scope="session", autouse=True)
 def provision_test_identities():
+    if os.environ.get("COMPOSE_ACCEPTANCE_MODE") == "1":
+        # The Compose acceptance test provisions isolated identities in its own
+        # project-scoped PostgreSQL cluster; do not attach the shared test DB fixture.
+        yield {}
+        return
     admin_dsn = os.environ["DATABASE_URL"]
     runtime_user = os.environ.get("PM_TEST_RUNTIME_USER", "pm_runtime_test")
     verifier_user = os.environ.get("PM_TEST_VERIFIER_USER", "pm_verifier_test")
