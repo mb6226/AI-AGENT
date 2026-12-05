@@ -183,6 +183,7 @@ def test_conversation_a_to_b_recovers_database_history_in_fresh_server_process(
         }))
         assert snapshot["snapshot_id"] == session["snapshot_id"]
         assert snapshot["state_json"]["memory_sequence"] == 5
+        assert snapshot["snapshot_integrity_valid"] is True
 
         # Create a second session from Conversation B, then recover again.
         second_session = asyncio.run(_call(endpoint_b, token_b, "create_session", {
