@@ -61,6 +61,25 @@ jobs:
           sh scripts/migrate.sh
           sh scripts/migrate.sh
           test "$(psql "$DATABASE_URL" -Atqc "SELECT count(*) FROM public.pm_schema_migrations WHERE version='0001_initial'")" = "1"
+      - name: Validate production identity architecture deliverables
+        run: |
+          set -eu
+          for doc in \
+            docs/production-identity-architecture.md \
+            docs/chatgpt-mcp-connectivity.md \
+            docs/cross-conversation-identity-and-memory.md \
+            docs/identity-security-threat-model.md \
+            docs/production-readiness-roadmap.md; do
+            test -s "$doc"
+            grep -q '^# ' "$doc"
+            grep -qi 'status' "$doc"
+            echo "validated $doc ($(wc -l < "$doc") lines)"
+          done
+          grep -q 'session_user' docs/production-identity-architecture.md
+          grep -q 'Protected Resource Metadata' docs/chatgpt-mcp-connectivity.md
+          grep -q 'snapshot' docs/cross-conversation-identity-and-memory.md
+          grep -q 'Threat' docs/identity-security-threat-model.md
+          grep -q 'M6' docs/production-readiness-roadmap.md
       - name: Compile application and tests
         run: python -m compileall -q src tests
       - name: Validate production shell scripts and Compose configuration
