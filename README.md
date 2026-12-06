@@ -175,6 +175,7 @@ Install the updated dependencies and configure:
 PM_OIDC_ISSUER=https://YOUR_TENANT_REGION.auth0.com/
 PM_MCP_RESOURCE_URL=https://YOUR_PUBLIC_HOST/mcp
 PM_OIDC_ALLOWED_SUBJECT='auth0|YOUR_AUTH0_SUBJECT'
+PM_OIDC_ALLOWED_CLIENT_ID='YOUR_AUTH0_APPLICATION_CLIENT_ID'
 # Optional when Auth0 publishes JWKS at its standard location:
 # PM_OIDC_JWKS_URL=https://YOUR_TENANT_REGION.auth0.com/.well-known/jwks.json
 ```
@@ -186,8 +187,8 @@ scope. Use Authorization Code with PKCE. The API must issue RS256 JWT access
 tokens. Do not send an ID token to the MCP endpoint.
 
 The verifier checks the JWT signature against the issuer's JWKS, exact issuer,
-audience, expiry/not-before validity, subject allowlist, client identifier,
-and required scope. The MCP SDK publishes Protected Resource Metadata and
+audience, expiry/not-before validity, subject allowlist, exact configured
+OAuth client ID, and required scope. The MCP SDK publishes Protected Resource Metadata and
 returns OAuth bearer challenges. Every MCP tool advertises an OAuth
 `securitySchemes` requirement. Health probes remain available without OAuth.
 
