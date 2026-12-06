@@ -1,10 +1,10 @@
 """Integrated MCP server for the AI Project Manager.
 
-The HTTP endpoint uses a deployment-scoped bearer credential and a dedicated
-PostgreSQL LOGIN identity. One deployment identity represents one authenticated
-application actor; do not share its database DSN across end users. For a
-multi-user public deployment, put an OAuth/OIDC gateway in front and provision
-a separate database identity/connection per actor before routing requests.
+The HTTP endpoint supports either Auth0 OAuth resource-server mode for one
+explicitly allowlisted subject or the legacy deployment-scoped bearer credential.
+Each process uses one actor-bound PostgreSQL LOGIN; do not share its database
+DSN across end users. Multi-user operation requires a separate per-subject
+database identity/connection router and is not implemented here.
 """
 from __future__ import annotations
 
