@@ -174,7 +174,7 @@ Install the updated dependencies and configure:
 ```bash
 PM_OIDC_ISSUER=https://YOUR_TENANT_REGION.auth0.com/
 PM_MCP_RESOURCE_URL=https://YOUR_PUBLIC_HOST/mcp
-PM_OIDC_ALLOWED_SUBJECT=auth0|YOUR_AUTH0_SUBJECT
+PM_OIDC_ALLOWED_SUBJECT='auth0|YOUR_AUTH0_SUBJECT'
 # Optional when Auth0 publishes JWKS at its standard location:
 # PM_OIDC_JWKS_URL=https://YOUR_TENANT_REGION.auth0.com/.well-known/jwks.json
 ```
