@@ -183,27 +183,28 @@ def test_create_app_accepts_valid_auth0_token_and_opens_mcp_session(monkeypatch)
     app = mcp_server.create_app()
 
     async def exercise():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="https://mcp.example.com",
-            headers={"Authorization": "Bearer valid-test-access-token"},
-        ) as http_client:
-            async with streamable_http_client(
-                "https://mcp.example.com/mcp/", http_client=http_client
-            ) as (read_stream, write_stream, _session_id):
-                async with ClientSession(read_stream, write_stream) as client:
-                    initialized = await client.initialize()
-                    assert initialized.serverInfo.name == "ai-project-manager"
-
-                    discovered = await client.list_tools()
-                    names = {tool.name for tool in discovered.tools}
-                    assert "authenticated_identity" in names
-
-                    result = await client.call_tool("authenticated_identity", arguments={})
-                    assert not result.isError
-                    assert any(
-                        getattr(item, "text", None) == "authenticated"
-                        for item in result.content
-                    )
+        async with oauth_server.session_manager.run():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://mcp.example.com",
+                headers={"Authorization": "Bearer valid-test-access-token"},
+            ) as http_client:
+                async with streamable_http_client(
+                    "https://mcp.example.com/mcp/", http_client=http_client
+                ) as (read_stream, write_stream, _session_id):
+                    async with ClientSession(read_stream, write_stream) as client:
+                        initialized = await client.initialize()
+                        assert initialized.serverInfo.name == "ai-project-manager"
+    
+                        discovered = await client.list_tools()
+                        names = {tool.name for tool in discovered.tools}
+                        assert "authenticated_identity" in names
+    
+                        result = await client.call_tool("authenticated_identity", arguments={})
+                        assert not result.isError
+                        assert any(
+                            getattr(item, "text", None) == "authenticated"
+                            for item in result.content
+                        )
 
     asyncio.run(exercise())
