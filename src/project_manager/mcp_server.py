@@ -50,9 +50,11 @@ class JsonLogFormatter(logging.Formatter):
 
 service = ProjectManagerService()
 oauth_config = load_auth0_config()
-AUTH_META = {
-    "securitySchemes": [{"type": "oauth2", "scopes": [REQUIRED_SCOPE]}]
-}
+AUTH_META = (
+    {"securitySchemes": [{"type": "oauth2", "scopes": [REQUIRED_SCOPE]}]}
+    if oauth_config is not None
+    else None
+)
 if oauth_config is None:
     mcp = FastMCP("ai-project-manager")
 else:
