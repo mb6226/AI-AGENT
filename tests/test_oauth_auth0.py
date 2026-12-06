@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import jwt
@@ -37,7 +38,7 @@ def _token(private_key, config, **overrides):
         "sub": config.allowed_subject,
         "azp": "chatgpt-client-id",
         "scope": oauth.REQUIRED_SCOPE,
-        "iat": 1_900_000_000,
+        "iat": int(time.time()) - 60,
         "exp": 1_900_003_600,
     }
     claims.update(overrides)
