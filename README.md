@@ -148,9 +148,9 @@ The current schema does not model project-level status or a first-class risk reg
 
 ## ChatGPT Remote MCP authentication status
 
-The existing Streamable HTTP transport and MCP SDK protocol are implemented and tested. The deployment-scoped static bearer adapter remains a single-database-identity test/deployment mechanism; it is **not** a complete ChatGPT OAuth integration and must not be used as a shared multi-user credential.
+The Streamable HTTP transport and MCP SDK protocol are implemented and tested. The legacy static bearer adapter remains a single-database-identity test/deployment mechanism and must not be used as a shared multi-user credential. Auth0 OAuth resource-server mode is implemented below.
 
-ChatGPT's custom remote MCP authentication requires a real OAuth 2.1/OIDC authorization server integration for protected project data: protected-resource metadata, authorization-server discovery, authorization-code + PKCE (S256), resource/audience binding, token signature/issuer/expiry/scope validation, and tool-level `securitySchemes` plus authorization challenges. The provider must also supply user-bound stable identity mapping to the database. No OAuth endpoints or fake token flow are implemented here because no identity-provider issuer, client-registration mode, callback configuration, or credentials have been supplied.
+This branch now implements the MCP OAuth resource-server side with Auth0 as the external authorization server: RFC 9728 Protected Resource Metadata, OAuth bearer challenges, per-tool `securitySchemes`, and RS256 access-token validation (JWKS signature, issuer, audience, expiry, subject, and scope). The MCP server does not issue tokens. The first deployment is intentionally single-subject because each process uses one actor-bound PostgreSQL LOGIN; multi-user per-subject connection routing is not yet implemented. Auth0 tenant/API/application creation, CIMD/DCR settings, callback allowlisting, HTTPS hosting, and database identity provisioning remain deployment steps.
 
 Official references:
 - [Connect custom MCP servers to ChatGPT](https://developers.openai.com/api/docs/guides/custom-mcp-server)
@@ -158,3 +158,50 @@ Official references:
 - [OpenAI MCP server implementation guide](https://developers.openai.com/plugins/build/mcp-server)
 
 A public stable HTTPS host, domain/TLS, configured OAuth/OIDC provider, and an authorized ChatGPT workspace/account are still required before real ChatGPT connectivity can be tested.
+
+
+## Auth0 OAuth resource-server integration
+
+The MCP server can run in either of two mutually exclusive modes:
+
+- **Auth0 OAuth mode** when all of the OAuth variables below are configured.
+- **Legacy static bearer mode** for existing controlled deployments and integration tests when none of them are configured.
+
+Partial OAuth configuration is a startup error; it never falls back to the static bearer token.
+
+Install the updated dependencies and configure:
+
+```bash
+PM_OIDC_ISSUER=https://YOUR_TENANT_REGION.auth0.com/
+PM_MCP_RESOURCE_URL=https://YOUR_PUBLIC_HOST/mcp
+PM_OIDC_ALLOWED_SUBJECT='auth0|YOUR_AUTH0_SUBJECT'
+PM_OIDC_ALLOWED_CLIENT_ID='YOUR_AUTH0_APPLICATION_CLIENT_ID'
+# Optional when Auth0 publishes JWKS at its standard location:
+# PM_OIDC_JWKS_URL=https://YOUR_TENANT_REGION.auth0.com/.well-known/jwks.json
+```
+
+In Auth0, create a custom API whose **Identifier exactly equals**
+`PM_MCP_RESOURCE_URL`, enable the `project_manager:access` permission, and
+configure the ChatGPT OAuth application to request that API audience and
+scope. Use Authorization Code with PKCE. The API must issue RS256 JWT access
+tokens. Do not send an ID token to the MCP endpoint.
+
+The verifier checks the JWT signature against the issuer's JWKS, exact issuer,
+audience, expiry/not-before validity, subject allowlist, exact configured
+OAuth client ID, and required scope. The MCP SDK publishes Protected Resource Metadata and
+returns OAuth bearer challenges. Every MCP tool advertises an OAuth
+`securitySchemes` requirement. Health probes remain available without OAuth.
+
+**Important identity boundary:** this first OAuth deployment intentionally
+accepts exactly one Auth0 subject because the current process has one
+actor-bound `PM_RUNTIME_DSN` and `PM_VERIFIER_DSN`. The PostgreSQL LOGIN used
+by those DSNs must already be mapped in `pm.database_identities` to the
+`pm.app_users` row whose `oidc_issuer` and `oidc_subject` match the Auth0
+issuer and subject. The verifier refuses every other Auth0 subject. Do not
+remove the subject allowlist or share this database login across users.
+Multi-user operation requires a separate per-subject database-identity
+resolver/provisioning design and is not claimed by this change.
+
+No Auth0 tenant, application, API, credentials, domain, DNS, TLS endpoint, or
+VPS configuration is created by this code change. Keep client secrets and
+database credentials in the deployment secret store; never commit them.

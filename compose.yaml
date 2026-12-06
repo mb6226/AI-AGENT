@@ -47,6 +47,11 @@ services:
       PM_MCP_HOST: 0.0.0.0
       PM_MCP_PORT: 8000
       PM_MCP_BEARER_TOKEN_FILE: /run/secrets/mcp_bearer_token
+      PM_OIDC_ISSUER: ${PM_OIDC_ISSUER:-}
+      PM_MCP_RESOURCE_URL: ${PM_MCP_RESOURCE_URL:-}
+      PM_OIDC_ALLOWED_SUBJECT: ${PM_OIDC_ALLOWED_SUBJECT:-}
+      PM_OIDC_ALLOWED_CLIENT_ID: ${PM_OIDC_ALLOWED_CLIENT_ID:-}
+      PM_OIDC_JWKS_URL: ${PM_OIDC_JWKS_URL:-}
       PM_RUNTIME_DSN_FILE: /run/secrets/runtime_dsn
       PM_VERIFIER_DSN_FILE: /run/secrets/verifier_dsn
       PM_DB_CONNECT_TIMEOUT: ${PM_DB_CONNECT_TIMEOUT:-5}
