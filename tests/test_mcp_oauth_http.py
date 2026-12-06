@@ -65,3 +65,71 @@ def test_oauth_http_publishes_protected_resource_metadata_and_bearer_challenge()
             assert rejected.status_code == 401
 
     asyncio.run(exercise())
+
+
+def test_create_app_wires_oauth_and_keeps_health_checks_public(monkeypatch):
+    """Exercise the project's create_app() OAuth branch, not only FastMCP alone."""
+    from project_manager import mcp_server
+    from project_manager.oauth import Auth0Config
+
+    config = Auth0Config(
+        issuer=ISSUER_URL,
+        audience=RESOURCE_URL,
+        allowed_subject="auth0|integration-user",
+        allowed_client_id="chatgpt-client-id",
+        jwks_url=ISSUER_URL + ".well-known/jwks.json",
+    )
+    oauth_server = FastMCP(
+        "ai-project-manager",
+        token_verifier=RejectAllTokens(),
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl(config.issuer),
+            resource_server_url=AnyHttpUrl(config.audience),
+            required_scopes=[REQUIRED_SCOPE],
+            validate_token_resource=True,
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "oauth_config", config)
+    monkeypatch.setattr(mcp_server, "mcp", oauth_server)
+    monkeypatch.setattr(mcp_server.service, "check_database", lambda: None)
+
+    app = mcp_server.create_app()
+
+    async def exercise():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://mcp.example.com",
+        ) as client:
+            live = await client.get("/health/live")
+            assert live.status_code == 200
+            assert live.json() == {"status": "live"}
+
+            ready = await client.get("/health/ready")
+            assert ready.status_code == 200
+            assert ready.json() == {
+                "status": "ready",
+                "database": "reachable",
+            }
+
+            metadata = await client.get(
+                "/.well-known/oauth-protected-resource/mcp"
+            )
+            assert metadata.status_code == 200
+            assert metadata.json()["resource"] == RESOURCE_URL
+
+            unauthenticated = await client.get("/mcp")
+            assert unauthenticated.status_code == 401
+            challenge = unauthenticated.headers.get("www-authenticate", "")
+            assert challenge.lower().startswith("bearer ")
+            assert "resource_metadata=" in challenge
+            assert (
+                "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+                in challenge
+            )
+
+            rejected = await client.get(
+                "/mcp", headers={"Authorization": "Bearer deliberately-invalid"}
+            )
+            assert rejected.status_code == 401
+
+    asyncio.run(exercise())
