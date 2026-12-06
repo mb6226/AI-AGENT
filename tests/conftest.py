@@ -7,6 +7,7 @@ import pytest
 
 @pytest.fixture(scope="session", autouse=True)
 def provision_test_identities():
+    """Provision stable test actors safely across repeated local test runs."""
     if os.environ.get("COMPOSE_ACCEPTANCE_MODE") == "1":
         # The Compose acceptance test provisions isolated identities in its own
         # project-scoped PostgreSQL cluster; do not attach the shared test DB fixture.
