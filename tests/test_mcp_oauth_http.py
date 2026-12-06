@@ -48,7 +48,7 @@ def test_oauth_http_publishes_protected_resource_metadata_and_bearer_challenge()
             assert REQUIRED_SCOPE in metadata["scopes_supported"]
             assert "header" in metadata["bearer_methods_supported"]
 
-            unauthenticated = await client.get("/mcp/")
+            unauthenticated = await client.get("/mcp")
             assert unauthenticated.status_code == 401
             challenge = unauthenticated.headers.get("www-authenticate", "")
             assert challenge.lower().startswith("bearer ")
@@ -58,7 +58,7 @@ def test_oauth_http_publishes_protected_resource_metadata_and_bearer_challenge()
             ) in challenge
 
             rejected = await client.get(
-                "/mcp/", headers={"Authorization": "Bearer deliberately-invalid"}
+                "/mcp", headers={"Authorization": "Bearer deliberately-invalid"}
             )
             assert rejected.status_code == 401
 
