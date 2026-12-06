@@ -26,6 +26,7 @@ def _verifier(monkeypatch, *, subject="auth0|user-123"):
         issuer="https://tenant.example.auth0.com/",
         audience="https://mcp.example.com/mcp",
         allowed_subject=subject,
+        allowed_client_id="chatgpt-client-id",
         jwks_url="https://tenant.example.auth0.com/.well-known/jwks.json",
     )
     return oauth.Auth0JWTVerifier(config), private_key, config
@@ -65,6 +66,13 @@ def test_auth0_verifier_rejects_another_subject(monkeypatch):
     assert asyncio.run(verifier.verify_token(token)) is None
 
 
+def test_auth0_verifier_rejects_another_oauth_client(monkeypatch):
+    verifier, private_key, config = _verifier(monkeypatch)
+    token = _token(private_key, config, azp="untrusted-client-id")
+
+    assert asyncio.run(verifier.verify_token(token)) is None
+
+
 def test_auth0_verifier_rejects_wrong_audience(monkeypatch):
     verifier, private_key, config = _verifier(monkeypatch)
     token = _token(private_key, config, aud="https://other.example.com")
@@ -90,6 +98,7 @@ def test_auth0_config_requires_all_oauth_settings(monkeypatch):
     monkeypatch.setenv("PM_OIDC_ISSUER", "https://tenant.example.auth0.com/")
     monkeypatch.delenv("PM_MCP_RESOURCE_URL", raising=False)
     monkeypatch.delenv("PM_OIDC_ALLOWED_SUBJECT", raising=False)
+    monkeypatch.delenv("PM_OIDC_ALLOWED_CLIENT_ID", raising=False)
     monkeypatch.delenv("PM_OIDC_JWKS_URL", raising=False)
 
     try:
