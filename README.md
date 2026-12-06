@@ -148,7 +148,7 @@ The current schema does not model project-level status or a first-class risk reg
 
 ## ChatGPT Remote MCP authentication status
 
-The existing Streamable HTTP transport and MCP SDK protocol are implemented and tested. The deployment-scoped static bearer adapter remains a single-database-identity test/deployment mechanism; it is **not** a complete ChatGPT OAuth integration and must not be used as a shared multi-user credential.
+The Streamable HTTP transport and MCP SDK protocol are implemented and tested. The legacy static bearer adapter remains a single-database-identity test/deployment mechanism and must not be used as a shared multi-user credential. Auth0 OAuth resource-server mode is implemented below.
 
 This branch now implements the MCP OAuth resource-server side with Auth0 as the external authorization server: RFC 9728 Protected Resource Metadata, OAuth bearer challenges, per-tool `securitySchemes`, and RS256 access-token validation (JWKS signature, issuer, audience, expiry, subject, and scope). The MCP server does not issue tokens. The first deployment is intentionally single-subject because each process uses one actor-bound PostgreSQL LOGIN; multi-user per-subject connection routing is not yet implemented. Auth0 tenant/API/application creation, CIMD/DCR settings, callback allowlisting, HTTPS hosting, and database identity provisioning remain deployment steps.
 
