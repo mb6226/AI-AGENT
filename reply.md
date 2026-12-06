@@ -1,2557 +1,1015 @@
-# Test 20 — Corrective review of integrated Migration 0001
+========================= 1 failed, 2 passed in 9.10s ==========================
+cyrus@Cyrus:~/AI-AGENT$ cd ~/AI-AGENT
 
-## 1. Baseline identity and SHA confirmation
+echo "========== AMBIGUOUS OWNER TEST =========="
+sed -n '240,350p' tests/test_m1_upgrade.py
 
-I retrieved `reply.md` from `mb6226/AI-AGENT`, branch `main`, again.
+echo "========== MIGRATION OWNER LOGIC =========="
+grep -nEi -C 5 'owner|ambiguous|legacy|identity|tenant|count|raise|exception' sql/0002_tenant_foundation.sql scripts/migrate.sh
+========== AMBIGUOUS OWNER TEST ==========
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(restored_name))
+            )
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
+            conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(verifier_role)))
 
-| Item | Result |
-|---|---|
-| Repository | `mb6226/AI-AGENT` |
-| File | `reply.md` |
-| Ref | `main` |
-| Git blob SHA | `3aa13b6ceabaa7061a30ec0ff8c8e209244eee36` |
-| Requested SHA matches retrieved SHA | **YES** |
-| Retrieved file length | 63,283 characters |
-| Integrated SQL block length | 50,582 characters |
-| Integrated SQL block line count | 1,584 |
-| SQL block beginning | `-- Test 18 - Consolidated Migration 0001` |
-| SQL block ending | `RESET ROLE; COMMIT;` |
 
-The SQL block begins with the PostgreSQL 16 migration header, followed by `BEGIN;`, the PostgreSQL version check, and role/bootstrap setup. It ends with the privilege section, `RESET ROLE;`, and `COMMIT;`.
 
-**Baseline identity is confirmed.** The internal Test 18 heading is a documentation-label defect, not evidence that the SQL baseline is unavailable.
+def test_ambiguous_legacy_owners_fail_closed_with_backup_and_transaction_rollback(
+    provision_test_identities, tmp_path: Path
+):
+    """The migration must stop, preserve the pre-M1 backup, and leave 0001 intact."""
+    admin_dsn = os.environ["DATABASE_URL"]
+    db_name = "pm_m1_ambiguous_" + uuid.uuid4().hex[:12]
+    backup_path = tmp_path / "ambiguous-pre-m1.dump"
+    role_a = "pm_m1_amb_a_" + uuid.uuid4().hex[:8]
+    role_b = "pm_m1_amb_b_" + uuid.uuid4().hex[:8]
+    password_a = uuid.uuid4().hex + "Aa1!"
+    password_b = uuid.uuid4().hex + "Bb2!"
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
 
-## 2. Documentation-label discrepancy
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(role_a), sql.Literal(password_a)
+            )
+        )
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE pm_runtime").format(
+                sql.Identifier(role_b), sql.Literal(password_b)
+            )
+        )
 
-The internal heading:
+    params = conninfo_to_dict(admin_dsn)
+    params["dbname"] = db_name
+    db_admin = make_conninfo(**params)
+    try:
+        _psql(db_admin, ROOT / "sql" / "0001_migration.sql")
+        with psycopg.connect(db_admin) as conn:
+            conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,'https://m1-ambiguous.invalid','owner-a'),
+                         (%s,'https://m1-ambiguous.invalid','owner-b')""",
+                (user_a,user_b),
+            )
+            conn.execute(
+                """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
+                   VALUES(%s,%s,'RUNTIME'),(%s,%s,'RUNTIME')""",
+                (role_a,user_a,role_b,user_b),
+            )
+            conn.execute(
+                """CREATE TABLE public.pm_schema_migrations(
+                     version text PRIMARY KEY,
+                     applied_at timestamptz NOT NULL DEFAULT clock_timestamp())"""
+            )
+            conn.execute(
+                "INSERT INTO public.pm_schema_migrations(version) VALUES('0001_initial')"
+            )
+            conn.execute("ALTER TABLE pm.projects DISABLE TRIGGER USER")
+            conn.execute("ALTER TABLE pm.project_members DISABLE TRIGGER USER")
+            project_a, project_b = uuid.uuid4(), uuid.uuid4()
+            conn.execute(
+                """INSERT INTO pm.projects(id,name,slug,owner_user_id)
+                   VALUES(%s,'Legacy A',%s,%s),(%s,'Legacy B',%s,%s)""",
+                (project_a,"legacy-a-"+uuid.uuid4().hex[:10],user_a,
+                 project_b,"legacy-b-"+uuid.uuid4().hex[:10],user_b),
+            )
+            conn.execute(
+                """INSERT INTO pm.project_members(project_id,user_id,role,added_by)
+                   VALUES(%s,%s,'OWNER',%s),(%s,%s,'OWNER',%s)""",
+                (project_a,user_a,user_a,project_b,user_b,user_b),
+            )
+            conn.execute("ALTER TABLE pm.projects ENABLE TRIGGER USER")
+            conn.execute("ALTER TABLE pm.project_members ENABLE TRIGGER USER")
 
-```sql
--- Test 18 - Consolidated Migration 0001
-```
+        env = dict(os.environ)
+        env.pop("DATABASE_URL_FILE", None)
+        env["DATABASE_URL"] = db_admin
+        env["PM_M1_BACKUP_PATH"] = str(backup_path)
+        result = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "migrate.sh")],
+            env=env, capture_output=True, text=True, timeout=240,
+        )
+        assert result.returncode != 0
+        assert "M1_BOOTSTRAP_AMBIGUOUS" in (result.stdout + result.stderr)
+        assert backup_path.is_file() and backup_path.stat().st_size > 0
 
-should identify the migration as Test 19.
-
-This is a documentation-only correction. It does not change the Git blob SHA or SQL behavior. I have not modified `reply.md`.
-
-## 3. Defect register
-
-The following findings are based on the exact retrieved baseline.
-
-| ID | Severity | Defect | Required correction |
-|---|---|---|---|
-| T20-01 | CRITICAL | Identity helper functions are SECURITY INVOKER but query a protected identity table | Make identity lookup a narrowly exposed SECURITY DEFINER operation |
-| T20-02 | CRITICAL | Idempotency functions require direct access to a protected table | Move acquisition and completion behind SECURITY DEFINER functions |
-| T20-03 | CRITICAL | `verify_evidence()` does not implement complete idempotency | Include request-hash comparison, replay, and atomic completion |
-| T20-04 | CRITICAL | Application logins can read projects without database-enforced membership checks | Enforce membership on reads and writes |
-| T20-05 | CRITICAL | Runtime has broad direct projection-write privileges | Restrict columns and enforce event/projection pairing |
-| T20-06 | CRITICAL | Project update example uses privileges not actually granted | Provide a controlled, permitted update path |
-| T20-07 | CRITICAL | Event/evidence validation only runs when a reference row is inserted | Validate on both event insertion and reference insertion |
-| T20-08 | CRITICAL | Verifier can update evidence and insert events directly | Revoke direct writes and expose only the verification operation |
-| T20-09 | CRITICAL | Deferred project-owner trigger uses invalid regular-trigger syntax | Use `CREATE CONSTRAINT TRIGGER` |
-| T20-10 | CRITICAL | Nested function privilege paths are incomplete | Establish ownership and execution grants for the complete call graph |
-| T20-11 | HIGH | Identity mapping is not sufficiently protected from application-role access | No direct SELECT or DML on the mapping table |
-| T20-12 | HIGH | Project membership changes can bypass intended authorization | Revoke direct membership DML; retain controlled initial-owner creation |
-| T20-13 | HIGH | Event insertion and reference insertion do not share a complete bidirectional validation path | Deferred final-set comparison |
-| T20-14 | HIGH | SECURITY DEFINER ownership is assigned only to selected functions | Assign all SECURITY DEFINER functions to `pm_migrator` |
-| T20-15 | HIGH | Some functions have no explicit callable-role policy | Revoke PUBLIC EXECUTE and grant only intended entrypoints |
-| T20-16 | HIGH | Verifier retries can generate duplicate or conflicting verification events | Serialize by idempotency key and project lock |
-| T20-17 | HIGH | Event validation does not independently establish project authorization | Check actor identity and project membership in the database |
-| T20-18 | HIGH | Project updates are not consistently paired with an authorized event | Restrict update columns and require matching event history |
-| T20-19 | HIGH | Snapshot lifecycle is not fully integrated with session creation | Require a snapshot at session creation and validate it at commit |
-| T20-20 | MEDIUM | The internal migration label is incorrect | Correct the label in the next document revision |
-
----
-
-## 4. Corrected integrated Migration 0001
-
-**Important limitation:** The SQL below is a consolidated corrective implementation based on the retrieved baseline's schema and object names. It is not a claim that the migration has passed PostgreSQL parsing or execution.
-
-It retains the existing `pm` schema, capability roles, identity model, project aggregates, event history, snapshots, evidence, task-evidence links, and idempotency model. The privilege and authorization design is tightened.
-
-The key changes are:
-
-- `pm.authenticated_actor()` is the only protected identity-map lookup path.
-- Idempotency records are accessed through controlled functions.
-- Verifier evidence changes occur only inside `pm.verify_evidence()`.
-- Project reads and writes require membership.
-- Membership DML is not granted to application roles.
-- Project updates are permitted only through the defined project columns and must be paired with an event.
-- Event/evidence consistency is checked from both sides.
-- All SECURITY DEFINER functions are owned by `pm_migrator` and use a fixed `search_path`.
-- All application function execution privileges are explicit.
-
-### `sql/0001_migration.sql`
-
-```sql
--- ============================================================================
--- Test 20 - Corrective integrated Migration 0001
--- PostgreSQL 16+
+        with psycopg.connect(db_admin, row_factory=dict_row) as conn:
+            assert conn.execute("SELECT to_regclass('pm.tenants') AS value").fetchone()["value"] is None
+            assert not conn.execute(
+                """SELECT EXISTS (
+                     SELECT 1 FROM information_schema.columns
+                      WHERE table_schema='pm' AND table_name='projects'
+                        AND column_name='tenant_id') AS present"""
+            ).fetchone()["present"]
+            projects = conn.execute(
+                "SELECT id,owner_user_id FROM pm.projects ORDER BY id"
+            ).fetchall()
+            memberships = conn.execute(
+                "SELECT project_id,user_id,role FROM pm.project_members ORDER BY project_id"
+            ).fetchall()
+            ledger = conn.execute(
+                "SELECT version FROM public.pm_schema_migrations ORDER BY version"
+            ).fetchall()
+        assert {row["id"] for row in projects} == {project_a,project_b}
+        assert {row["owner_user_id"] for row in projects} == {user_a,user_b}
+        assert len(memberships) == 2
+        assert ledger == [{"version":"0001_initial"}]
+    finally:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(
+========== MIGRATION OWNER LOGIC ==========
+sql/0002_tenant_foundation.sql:1:-- M1: tenant schema, immutable legacy bootstrap, and tenant-aware RLS.
+sql/0002_tenant_foundation.sql-2--- PostgreSQL 16+. Forward-only. Run through scripts/migrate.sh with a pre-M1 backup.
+sql/0002_tenant_foundation.sql-3-BEGIN;
+sql/0002_tenant_foundation.sql-4-
+sql/0002_tenant_foundation.sql-5-DO $$
+sql/0002_tenant_foundation.sql-6-BEGIN
+sql/0002_tenant_foundation.sql-7-  IF current_setting('server_version_num')::integer < 160000 THEN
+sql/0002_tenant_foundation.sql:8:    RAISE EXCEPTION 'PostgreSQL 16+ required';
+sql/0002_tenant_foundation.sql-9-  END IF;
+sql/0002_tenant_foundation.sql-10-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='pm_migrator'
+sql/0002_tenant_foundation.sql-11-                 AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls) THEN
+sql/0002_tenant_foundation.sql:12:    RAISE EXCEPTION 'Safe pm_migrator role is required';
+sql/0002_tenant_foundation.sql-13-  END IF;
+sql/0002_tenant_foundation.sql:14:  IF to_regclass('pm.tenants') IS NOT NULL THEN
+sql/0002_tenant_foundation.sql:15:    RAISE EXCEPTION 'M1 tenant schema already exists without migration ledger; investigate manually';
+sql/0002_tenant_foundation.sql-16-  END IF;
+sql/0002_tenant_foundation.sql-17-END $$;
+sql/0002_tenant_foundation.sql-18-
+sql/0002_tenant_foundation.sql-19-SET ROLE pm_migrator;
+sql/0002_tenant_foundation.sql-20-
+sql/0002_tenant_foundation.sql:21:CREATE TABLE pm.tenants (
+sql/0002_tenant_foundation.sql-22-  id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
+sql/0002_tenant_foundation.sql-23-  name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 200),
+sql/0002_tenant_foundation.sql-24-  slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,79}$'),
+sql/0002_tenant_foundation.sql-25-  status text NOT NULL DEFAULT 'ACTIVE'
+sql/0002_tenant_foundation.sql-26-    CHECK (status IN ('ACTIVE','SUSPENDED','DELETION_PENDING','DELETED','TOMBSTONED')),
 --
--- Baseline:
---   reply.md, main
---   Git blob SHA:
---   3aa13b6ceabaa7061a30ec0ff8c8e209244eee36
+sql/0002_tenant_foundation.sql-28-  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+sql/0002_tenant_foundation.sql-29-  created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-30-  updated_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT
+sql/0002_tenant_foundation.sql-31-);
+sql/0002_tenant_foundation.sql-32-
+sql/0002_tenant_foundation.sql:33:CREATE TABLE pm.tenant_memberships (
+sql/0002_tenant_foundation.sql:34:  tenant_id uuid NOT NULL REFERENCES pm.tenants(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-35-  user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql:36:  role text NOT NULL CHECK (role IN ('TENANT_OWNER','TENANT_ADMIN','TENANT_MEMBER')),
+sql/0002_tenant_foundation.sql-37-  status text NOT NULL DEFAULT 'ACTIVE'
+sql/0002_tenant_foundation.sql-38-    CHECK (status IN ('INVITED','PENDING','ACTIVE','SUSPENDED','REVOKED','EXPIRED')),
+sql/0002_tenant_foundation.sql-39-  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+sql/0002_tenant_foundation.sql-40-  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+sql/0002_tenant_foundation.sql-41-  created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-42-  updated_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-43-  revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-44-  revoked_at timestamptz,
+sql/0002_tenant_foundation.sql:45:  PRIMARY KEY (tenant_id,user_id),
+sql/0002_tenant_foundation.sql-46-  CHECK ((status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL)
+sql/0002_tenant_foundation.sql-47-      OR (status<>'REVOKED' AND revoked_at IS NULL AND revoked_by IS NULL))
+sql/0002_tenant_foundation.sql-48-);
+sql/0002_tenant_foundation.sql:49:CREATE UNIQUE INDEX uq_tenant_single_active_owner
+sql/0002_tenant_foundation.sql:50:  ON pm.tenant_memberships(tenant_id)
+sql/0002_tenant_foundation.sql:51:  WHERE role='TENANT_OWNER' AND status='ACTIVE';
+sql/0002_tenant_foundation.sql:52:CREATE INDEX ix_tenant_memberships_user_status
+sql/0002_tenant_foundation.sql:53:  ON pm.tenant_memberships(user_id,status,tenant_id);
+sql/0002_tenant_foundation.sql-54-
+sql/0002_tenant_foundation.sql:55:CREATE TABLE pm.tenant_audit_events (
+sql/0002_tenant_foundation.sql-56-  id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
+sql/0002_tenant_foundation.sql:57:  tenant_id uuid NOT NULL REFERENCES pm.tenants(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-58-  actor_user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-59-  subject_user_id uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-60-  event_type text NOT NULL,
+sql/0002_tenant_foundation.sql-61-  details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object'),
+sql/0002_tenant_foundation.sql-62-  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+sql/0002_tenant_foundation.sql-63-);
+sql/0002_tenant_foundation.sql:64:CREATE INDEX ix_tenant_audit_events_tenant_time
+sql/0002_tenant_foundation.sql:65:  ON pm.tenant_audit_events(tenant_id,recorded_at,id);
+sql/0002_tenant_foundation.sql-66-
+sql/0002_tenant_foundation.sql-67--- A single deployment bootstrap is allowed only once. This metadata row is
+sql/0002_tenant_foundation.sql:68:-- not tenant content and is readable only by the non-login function owner.
+sql/0002_tenant_foundation.sql:69:CREATE TABLE pm.tenant_bootstrap_state (
+sql/0002_tenant_foundation.sql-70-  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+sql/0002_tenant_foundation.sql-71-  initialized boolean NOT NULL DEFAULT false
+sql/0002_tenant_foundation.sql-72-);
+sql/0002_tenant_foundation.sql:73:INSERT INTO pm.tenant_bootstrap_state(singleton,initialized) VALUES(true,false);
+sql/0002_tenant_foundation.sql:74:REVOKE ALL ON pm.tenant_bootstrap_state FROM PUBLIC,pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-75-
+sql/0002_tenant_foundation.sql:76:CREATE FUNCTION pm.mark_tenant_bootstrap_initialized()
+sql/0002_tenant_foundation.sql-77-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-78-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-79-AS $$
+sql/0002_tenant_foundation.sql-80-BEGIN
+sql/0002_tenant_foundation.sql:81:  UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
+sql/0002_tenant_foundation.sql-82-  RETURN NEW;
+sql/0002_tenant_foundation.sql-83-END;
+sql/0002_tenant_foundation.sql-84-$$;
+sql/0002_tenant_foundation.sql:85:CREATE TRIGGER trg_tenant_bootstrap_initialized
+sql/0002_tenant_foundation.sql:86:AFTER INSERT ON pm.tenants
+sql/0002_tenant_foundation.sql:87:FOR EACH ROW EXECUTE FUNCTION pm.mark_tenant_bootstrap_initialized();
+sql/0002_tenant_foundation.sql-88-
+sql/0002_tenant_foundation.sql:89:ALTER TABLE pm.projects ADD COLUMN tenant_id uuid;
+sql/0002_tenant_foundation.sql:90:ALTER TABLE pm.project_members ADD COLUMN tenant_id uuid;
+sql/0002_tenant_foundation.sql-91-ALTER TABLE pm.project_members
+sql/0002_tenant_foundation.sql-92-  ADD COLUMN status text NOT NULL DEFAULT 'ACTIVE'
+sql/0002_tenant_foundation.sql-93-    CHECK (status IN ('ACTIVE','REVOKED')),
+sql/0002_tenant_foundation.sql-94-  ADD COLUMN updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+sql/0002_tenant_foundation.sql-95-  ADD COLUMN updated_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-96-  ADD COLUMN revoked_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql-97-  ADD COLUMN revoked_at timestamptz,
+sql/0002_tenant_foundation.sql-98-  ADD CONSTRAINT ck_project_member_revocation
+sql/0002_tenant_foundation.sql-99-    CHECK ((status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL)
+sql/0002_tenant_foundation.sql-100-        OR (status='ACTIVE' AND revoked_at IS NULL AND revoked_by IS NULL)),
+sql/0002_tenant_foundation.sql:101:  ADD CONSTRAINT ck_project_owner_membership_active
+sql/0002_tenant_foundation.sql:102:    CHECK (role<>'OWNER' OR status='ACTIVE');
+sql/0002_tenant_foundation.sql-103-
+sql/0002_tenant_foundation.sql:104:-- Preserve the exact historical aggregate representation: tenant_id is
+sql/0002_tenant_foundation.sql-105--- authorization metadata, not a retroactive change to Project event payloads.
+sql/0002_tenant_foundation.sql-106-CREATE OR REPLACE FUNCTION pm.aggregate_state(p_project uuid,p_type text,p_id uuid)
+sql/0002_tenant_foundation.sql-107-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
+sql/0002_tenant_foundation.sql-108-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-109-AS $$
+sql/0002_tenant_foundation.sql-110-DECLARE v jsonb;
+sql/0002_tenant_foundation.sql-111-BEGIN
+sql/0002_tenant_foundation.sql-112-  CASE p_type
+sql/0002_tenant_foundation.sql-113-    WHEN 'PROJECT' THEN
+sql/0002_tenant_foundation.sql:114:      SELECT to_jsonb(x)-ARRAY['memory_sequence','last_event_hash','created_at','tenant_id']
+sql/0002_tenant_foundation.sql-115-        INTO v FROM pm.projects x WHERE x.id=p_id AND x.id=p_project;
+sql/0002_tenant_foundation.sql-116-    WHEN 'SESSION' THEN
+sql/0002_tenant_foundation.sql-117-      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.sessions x
+sql/0002_tenant_foundation.sql-118-       WHERE x.id=p_id AND x.project_id=p_project;
+sql/0002_tenant_foundation.sql-119-    WHEN 'OBJECTIVE' THEN
 --
--- Install only into a new disposable database.
--- Bootstrap requires a trusted PostgreSQL administrator.
--- PostgreSQL execution has NOT been performed.
+sql/0002_tenant_foundation.sql-126-      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.tasks x
+sql/0002_tenant_foundation.sql-127-       WHERE x.id=p_id AND x.project_id=p_project;
+sql/0002_tenant_foundation.sql-128-    WHEN 'EVIDENCE' THEN
+sql/0002_tenant_foundation.sql-129-      SELECT to_jsonb(x)-ARRAY['created_at'] INTO v FROM pm.evidence x
+sql/0002_tenant_foundation.sql-130-       WHERE x.id=p_id AND x.project_id=p_project;
+sql/0002_tenant_foundation.sql:131:    ELSE RAISE EXCEPTION 'UNKNOWN_AGGREGATE_TYPE';
+sql/0002_tenant_foundation.sql-132-  END CASE;
+sql/0002_tenant_foundation.sql-133-  RETURN v;
+sql/0002_tenant_foundation.sql-134-END;
+sql/0002_tenant_foundation.sql-135-$$;
+sql/0002_tenant_foundation.sql-136-
+sql/0002_tenant_foundation.sql:137:-- Legacy data updates must not invoke application-actor guards: the migration
+sql/0002_tenant_foundation.sql-138--- runs under the trusted administrator, not an end-user session_user.
+sql/0002_tenant_foundation.sql-139-ALTER TABLE pm.projects DISABLE TRIGGER USER;
+sql/0002_tenant_foundation.sql-140-ALTER TABLE pm.project_members DISABLE TRIGGER USER;
+sql/0002_tenant_foundation.sql-141-
+sql/0002_tenant_foundation.sql:142:-- Deterministic legacy bootstrap. Existing project ownership is accepted only
+sql/0002_tenant_foundation.sql:143:-- when every project has the same owner and that owner is backed by exactly
+sql/0002_tenant_foundation.sql:144:-- one distinct enabled RUNTIME identity. Otherwise the transaction aborts.
+sql/0002_tenant_foundation.sql-145-DO $$
+sql/0002_tenant_foundation.sql-146-DECLARE
+sql/0002_tenant_foundation.sql-147-  v_projects bigint;
+sql/0002_tenant_foundation.sql:148:  v_owner_count bigint;
+sql/0002_tenant_foundation.sql-149-  v_runtime_users bigint;
+sql/0002_tenant_foundation.sql:150:  v_owner uuid;
+sql/0002_tenant_foundation.sql:151:  v_tenant uuid;
+sql/0002_tenant_foundation.sql-152-BEGIN
+sql/0002_tenant_foundation.sql:153:  SELECT count(*) INTO v_projects FROM pm.projects;
+sql/0002_tenant_foundation.sql-154-  IF v_projects > 0 THEN
+sql/0002_tenant_foundation.sql:155:    SELECT count(DISTINCT owner_user_id), min(owner_user_id::text)::uuid
+sql/0002_tenant_foundation.sql:156:      INTO v_owner_count,v_owner FROM pm.projects;
+sql/0002_tenant_foundation.sql:157:    IF v_owner_count <> 1 THEN
+sql/0002_tenant_foundation.sql:158:      RAISE EXCEPTION 'M1_BOOTSTRAP_AMBIGUOUS: existing projects have multiple human owners';
+sql/0002_tenant_foundation.sql-159-    END IF;
+sql/0002_tenant_foundation.sql:160:    SELECT count(DISTINCT user_id) INTO v_runtime_users
+sql/0002_tenant_foundation.sql-161-      FROM pm.database_identities
+sql/0002_tenant_foundation.sql:162:     WHERE enabled AND identity_kind='RUNTIME';
+sql/0002_tenant_foundation.sql-163-    IF v_runtime_users <> 1 OR NOT EXISTS (
+sql/0002_tenant_foundation.sql-164-      SELECT 1 FROM pm.database_identities
+sql/0002_tenant_foundation.sql:165:       WHERE enabled AND identity_kind='RUNTIME' AND user_id=v_owner
+sql/0002_tenant_foundation.sql-166-    ) THEN
+sql/0002_tenant_foundation.sql:167:      RAISE EXCEPTION 'M1_BOOTSTRAP_AMBIGUOUS: one trusted enabled RUNTIME identity matching the existing project owner is required';
+sql/0002_tenant_foundation.sql-168-    END IF;
+sql/0002_tenant_foundation.sql-169-    IF EXISTS (
+sql/0002_tenant_foundation.sql-170-      SELECT 1 FROM pm.projects p
+sql/0002_tenant_foundation.sql-171-      WHERE NOT EXISTS (
+sql/0002_tenant_foundation.sql-172-        SELECT 1 FROM pm.project_members m
+sql/0002_tenant_foundation.sql:173:         WHERE m.project_id=p.id AND m.user_id=p.owner_user_id AND m.role='OWNER'
+sql/0002_tenant_foundation.sql-174-      )
+sql/0002_tenant_foundation.sql-175-    ) THEN
+sql/0002_tenant_foundation.sql:176:      RAISE EXCEPTION 'M1_BOOTSTRAP_INVALID: project owner and OWNER membership disagree';
+sql/0002_tenant_foundation.sql-177-    END IF;
+sql/0002_tenant_foundation.sql-178-
+sql/0002_tenant_foundation.sql:179:    v_tenant:=public.gen_random_uuid();
+sql/0002_tenant_foundation.sql:180:    INSERT INTO pm.tenants(id,name,slug,status,created_by,updated_by)
+sql/0002_tenant_foundation.sql:181:    VALUES(v_tenant,'Legacy Bootstrap Workspace',
+sql/0002_tenant_foundation.sql:182:           'legacy-'||substr(replace(v_tenant::text,'-',''),1,16),
+sql/0002_tenant_foundation.sql:183:           'ACTIVE',v_owner,v_owner);
+sql/0002_tenant_foundation.sql:184:    INSERT INTO pm.tenant_memberships(tenant_id,user_id,role,status,created_by)
+sql/0002_tenant_foundation.sql:185:    VALUES(v_tenant,v_owner,'TENANT_OWNER','ACTIVE',v_owner);
+sql/0002_tenant_foundation.sql:186:    INSERT INTO pm.tenant_memberships(tenant_id,user_id,role,status,created_by)
+sql/0002_tenant_foundation.sql:187:    SELECT v_tenant,m.user_id,'TENANT_MEMBER','ACTIVE',v_owner
+sql/0002_tenant_foundation.sql:188:      FROM (SELECT DISTINCT user_id FROM pm.project_members WHERE user_id<>v_owner) m;
+sql/0002_tenant_foundation.sql:189:    UPDATE pm.projects SET tenant_id=v_tenant;
+sql/0002_tenant_foundation.sql:190:    UPDATE pm.project_members SET tenant_id=v_tenant;
+sql/0002_tenant_foundation.sql:191:    UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
+sql/0002_tenant_foundation.sql-192-  END IF;
+sql/0002_tenant_foundation.sql-193-END $$;
+sql/0002_tenant_foundation.sql-194-
+sql/0002_tenant_foundation.sql-195-ALTER TABLE pm.projects ENABLE TRIGGER USER;
+sql/0002_tenant_foundation.sql-196-ALTER TABLE pm.project_members ENABLE TRIGGER USER;
+sql/0002_tenant_foundation.sql-197-
+sql/0002_tenant_foundation.sql-198-ALTER TABLE pm.projects
+sql/0002_tenant_foundation.sql:199:  ALTER COLUMN tenant_id SET NOT NULL,
+sql/0002_tenant_foundation.sql:200:  ADD CONSTRAINT fk_projects_tenant
+sql/0002_tenant_foundation.sql:201:    FOREIGN KEY(tenant_id) REFERENCES pm.tenants(id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql:202:  ADD CONSTRAINT uq_projects_tenant_id UNIQUE(tenant_id,id);
+sql/0002_tenant_foundation.sql-203-
+sql/0002_tenant_foundation.sql-204-ALTER TABLE pm.project_members
+sql/0002_tenant_foundation.sql:205:  ALTER COLUMN tenant_id SET NOT NULL,
+sql/0002_tenant_foundation.sql:206:  ADD CONSTRAINT fk_project_members_project_tenant
+sql/0002_tenant_foundation.sql:207:    FOREIGN KEY(tenant_id,project_id) REFERENCES pm.projects(tenant_id,id) ON DELETE RESTRICT,
+sql/0002_tenant_foundation.sql:208:  ADD CONSTRAINT fk_project_members_tenant_user
+sql/0002_tenant_foundation.sql:209:    FOREIGN KEY(tenant_id,user_id) REFERENCES pm.tenant_memberships(tenant_id,user_id) ON DELETE RESTRICT;
+sql/0002_tenant_foundation.sql-210-
+sql/0002_tenant_foundation.sql:211:-- Tenant membership predicates always derive the actor from session_user.
+sql/0002_tenant_foundation.sql:212:CREATE FUNCTION pm.is_active_tenant_member(p_tenant uuid)
+sql/0002_tenant_foundation.sql-213-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+sql/0002_tenant_foundation.sql-214-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-215-AS $$
+sql/0002_tenant_foundation.sql-216-  SELECT EXISTS (
+sql/0002_tenant_foundation.sql-217-    SELECT 1
+sql/0002_tenant_foundation.sql:218:      FROM pm.tenant_memberships tm
+sql/0002_tenant_foundation.sql:219:      JOIN pm.tenants t ON t.id=tm.tenant_id
+sql/0002_tenant_foundation.sql:220:     WHERE tm.tenant_id=p_tenant
+sql/0002_tenant_foundation.sql-221-       AND tm.user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql-222-       AND tm.status='ACTIVE'
+sql/0002_tenant_foundation.sql-223-       AND t.status='ACTIVE'
+sql/0002_tenant_foundation.sql-224-  );
+sql/0002_tenant_foundation.sql-225-$$;
+sql/0002_tenant_foundation.sql-226-
+sql/0002_tenant_foundation.sql:227:CREATE FUNCTION pm.has_tenant_role(p_tenant uuid,p_roles text[])
+sql/0002_tenant_foundation.sql-228-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+sql/0002_tenant_foundation.sql-229-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-230-AS $$
+sql/0002_tenant_foundation.sql-231-  SELECT EXISTS (
+sql/0002_tenant_foundation.sql-232-    SELECT 1
+sql/0002_tenant_foundation.sql:233:      FROM pm.tenant_memberships tm
+sql/0002_tenant_foundation.sql:234:      JOIN pm.tenants t ON t.id=tm.tenant_id
+sql/0002_tenant_foundation.sql:235:     WHERE tm.tenant_id=p_tenant
+sql/0002_tenant_foundation.sql-236-       AND tm.user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql-237-       AND tm.status='ACTIVE'
+sql/0002_tenant_foundation.sql-238-       AND t.status='ACTIVE'
+sql/0002_tenant_foundation.sql-239-       AND tm.role=ANY(p_roles)
+sql/0002_tenant_foundation.sql-240-  );
 --
--- Identity:
---   Actor identity is mapped from session_user.
---   Shared application logins cannot prove distinct end-user identities.
+sql/0002_tenant_foundation.sql-251-    RETURN false;
+sql/0002_tenant_foundation.sql-252-  END IF;
+sql/0002_tenant_foundation.sql-253-  RETURN EXISTS (
+sql/0002_tenant_foundation.sql-254-    SELECT 1
+sql/0002_tenant_foundation.sql-255-      FROM pm.project_members m
+sql/0002_tenant_foundation.sql:256:      JOIN pm.tenant_memberships tm
+sql/0002_tenant_foundation.sql:257:        ON tm.tenant_id=m.tenant_id AND tm.user_id=m.user_id
+sql/0002_tenant_foundation.sql:258:      JOIN pm.tenants t ON t.id=m.tenant_id
+sql/0002_tenant_foundation.sql-259-     WHERE m.project_id=p_project
+sql/0002_tenant_foundation.sql-260-       AND m.user_id=p_actor
+sql/0002_tenant_foundation.sql-261-       AND m.role=ANY(p_allowed)
+sql/0002_tenant_foundation.sql-262-       AND m.status='ACTIVE'
+sql/0002_tenant_foundation.sql-263-       AND tm.status='ACTIVE'
+sql/0002_tenant_foundation.sql-264-       AND t.status='ACTIVE'
+sql/0002_tenant_foundation.sql-265-  );
+sql/0002_tenant_foundation.sql-266-END;
+sql/0002_tenant_foundation.sql-267-$$;
+sql/0002_tenant_foundation.sql-268-
+sql/0002_tenant_foundation.sql:269:-- Optional tenant_id is a selector, never a capability. If omitted, exactly
+sql/0002_tenant_foundation.sql:270:-- one active membership is required. The first legacy/single-user request may
+sql/0002_tenant_foundation.sql:271:-- create one bootstrap tenant only when no tenant exists anywhere.
+sql/0002_tenant_foundation.sql:272:CREATE FUNCTION pm.resolve_actor_tenant(p_tenant uuid DEFAULT NULL)
+sql/0002_tenant_foundation.sql-273-RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+sql/0002_tenant_foundation.sql-274-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-275-AS $$
+sql/0002_tenant_foundation.sql-276-DECLARE
+sql/0002_tenant_foundation.sql-277-  v_actor uuid;
+sql/0002_tenant_foundation.sql:278:  v_count bigint;
+sql/0002_tenant_foundation.sql:279:  v_tenant uuid;
+sql/0002_tenant_foundation.sql-280-  v_initialized boolean;
+sql/0002_tenant_foundation.sql:281:  v_runtime_count bigint;
+sql/0002_tenant_foundation.sql-282-  v_runtime_user uuid;
+sql/0002_tenant_foundation.sql-283-BEGIN
+sql/0002_tenant_foundation.sql:284:  v_actor:=pm.require_runtime_identity();
+sql/0002_tenant_foundation.sql:285:  IF p_tenant IS NOT NULL THEN
+sql/0002_tenant_foundation.sql:286:    IF NOT pm.is_active_tenant_member(p_tenant) THEN
+sql/0002_tenant_foundation.sql:287:      RAISE EXCEPTION 'TENANT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-288-    END IF;
+sql/0002_tenant_foundation.sql:289:    RETURN p_tenant;
+sql/0002_tenant_foundation.sql-290-  END IF;
+sql/0002_tenant_foundation.sql-291-
+sql/0002_tenant_foundation.sql:292:  SELECT count(*),min(tm.tenant_id::text)::uuid
+sql/0002_tenant_foundation.sql:293:    INTO v_count,v_tenant
+sql/0002_tenant_foundation.sql:294:    FROM pm.tenant_memberships tm
+sql/0002_tenant_foundation.sql:295:    JOIN pm.tenants t ON t.id=tm.tenant_id
+sql/0002_tenant_foundation.sql-296-   WHERE tm.user_id=v_actor AND tm.status='ACTIVE' AND t.status='ACTIVE';
+sql/0002_tenant_foundation.sql:297:  IF v_count=1 THEN RETURN v_tenant; END IF;
+sql/0002_tenant_foundation.sql:298:  IF v_count>1 THEN
+sql/0002_tenant_foundation.sql:299:    RAISE EXCEPTION 'TENANT_SELECTION_REQUIRED' USING ERRCODE='22023';
+sql/0002_tenant_foundation.sql-300-  END IF;
+sql/0002_tenant_foundation.sql-301-
+sql/0002_tenant_foundation.sql:302:  PERFORM pg_advisory_xact_lock(hashtextextended('pm:m1:bootstrap-tenant',0));
+sql/0002_tenant_foundation.sql-303-  SELECT initialized INTO v_initialized
+sql/0002_tenant_foundation.sql:304:    FROM pm.tenant_bootstrap_state WHERE singleton FOR UPDATE;
+sql/0002_tenant_foundation.sql:305:  IF v_initialized OR EXISTS (SELECT 1 FROM pm.tenants) THEN
+sql/0002_tenant_foundation.sql:306:    RAISE EXCEPTION 'ACTIVE_TENANT_MEMBERSHIP_REQUIRED' USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-307-  END IF;
+sql/0002_tenant_foundation.sql-308-
+sql/0002_tenant_foundation.sql-309-  -- Never let the first request arbitrarily claim an existing deployment.
+sql/0002_tenant_foundation.sql:310:  -- Bootstrap is allowed only when trusted DB identity records prove that
+sql/0002_tenant_foundation.sql-311-  -- exactly one enabled RUNTIME human exists and it is the current actor.
+sql/0002_tenant_foundation.sql:312:  SELECT count(DISTINCT user_id),min(user_id::text)::uuid
+sql/0002_tenant_foundation.sql:313:    INTO v_runtime_count,v_runtime_user
+sql/0002_tenant_foundation.sql-314-    FROM pm.database_identities
+sql/0002_tenant_foundation.sql:315:   WHERE enabled AND identity_kind='RUNTIME';
+sql/0002_tenant_foundation.sql:316:  IF v_runtime_count<>1 OR v_runtime_user IS DISTINCT FROM v_actor THEN
+sql/0002_tenant_foundation.sql:317:    RAISE EXCEPTION 'TENANT_BOOTSTRAP_AMBIGUOUS: exactly one enabled RUNTIME identity is required'
+sql/0002_tenant_foundation.sql-318-      USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-319-  END IF;
+sql/0002_tenant_foundation.sql-320-
+sql/0002_tenant_foundation.sql:321:  v_tenant:=public.gen_random_uuid();
+sql/0002_tenant_foundation.sql:322:  INSERT INTO pm.tenants(id,name,slug,status,created_by,updated_by)
+sql/0002_tenant_foundation.sql:323:  VALUES(v_tenant,'Workspace',
+sql/0002_tenant_foundation.sql-324-         'workspace-'||substr(replace(v_actor::text,'-',''),1,16),
+sql/0002_tenant_foundation.sql-325-         'ACTIVE',v_actor,v_actor);
+sql/0002_tenant_foundation.sql:326:  INSERT INTO pm.tenant_memberships(tenant_id,user_id,role,status,created_by)
+sql/0002_tenant_foundation.sql:327:  VALUES(v_tenant,v_actor,'TENANT_OWNER','ACTIVE',v_actor);
+sql/0002_tenant_foundation.sql:328:  UPDATE pm.tenant_bootstrap_state SET initialized=true WHERE singleton;
+sql/0002_tenant_foundation.sql:329:  RETURN v_tenant;
+sql/0002_tenant_foundation.sql-330-END;
+sql/0002_tenant_foundation.sql-331-$$;
+sql/0002_tenant_foundation.sql-332-
+sql/0002_tenant_foundation.sql:333:CREATE FUNCTION pm.validate_project_tenant_member()
+sql/0002_tenant_foundation.sql-334-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-335-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-336-AS $$
+sql/0002_tenant_foundation.sql:337:DECLARE v_tenant uuid;
+sql/0002_tenant_foundation.sql-338-BEGIN
+sql/0002_tenant_foundation.sql:339:  SELECT tenant_id INTO v_tenant FROM pm.projects WHERE id=NEW.project_id;
+sql/0002_tenant_foundation.sql:340:  IF NOT FOUND OR NEW.tenant_id IS DISTINCT FROM v_tenant
+sql/0002_tenant_foundation.sql-341-     OR (NEW.status='ACTIVE' AND NOT EXISTS (
+sql/0002_tenant_foundation.sql:342:       SELECT 1 FROM pm.tenant_memberships tm
+sql/0002_tenant_foundation.sql:343:        JOIN pm.tenants t ON t.id=tm.tenant_id
+sql/0002_tenant_foundation.sql:344:       WHERE tm.tenant_id=NEW.tenant_id AND tm.user_id=NEW.user_id
+sql/0002_tenant_foundation.sql-345-         AND tm.status='ACTIVE' AND t.status='ACTIVE'
+sql/0002_tenant_foundation.sql-346-     )) THEN
+sql/0002_tenant_foundation.sql:347:    RAISE EXCEPTION 'PROJECT_MEMBER_MUST_BE_ACTIVE_TENANT_MEMBER'
+sql/0002_tenant_foundation.sql-348-      USING ERRCODE='23514';
+sql/0002_tenant_foundation.sql-349-  END IF;
+sql/0002_tenant_foundation.sql-350-  RETURN NEW;
+sql/0002_tenant_foundation.sql-351-END;
+sql/0002_tenant_foundation.sql-352-$$;
+sql/0002_tenant_foundation.sql:353:CREATE TRIGGER trg_project_member_tenant_guard
+sql/0002_tenant_foundation.sql:354:BEFORE INSERT OR UPDATE OF tenant_id,project_id,user_id,status ON pm.project_members
+sql/0002_tenant_foundation.sql:355:FOR EACH ROW EXECUTE FUNCTION pm.validate_project_tenant_member();
+sql/0002_tenant_foundation.sql-356-
+sql/0002_tenant_foundation.sql:357:CREATE FUNCTION pm.guard_project_tenant_immutable()
+sql/0002_tenant_foundation.sql-358-RETURNS trigger LANGUAGE plpgsql
+sql/0002_tenant_foundation.sql-359-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-360-AS $$
+sql/0002_tenant_foundation.sql-361-BEGIN
+sql/0002_tenant_foundation.sql:362:  IF TG_OP='UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+sql/0002_tenant_foundation.sql:363:    RAISE EXCEPTION 'PROJECT_TENANT_OWNERSHIP_IS_IMMUTABLE'
+sql/0002_tenant_foundation.sql-364-      USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-365-  END IF;
+sql/0002_tenant_foundation.sql-366-  RETURN NEW;
+sql/0002_tenant_foundation.sql-367-END;
+sql/0002_tenant_foundation.sql-368-$$;
+sql/0002_tenant_foundation.sql:369:CREATE TRIGGER trg_project_tenant_immutable
+sql/0002_tenant_foundation.sql-370-BEFORE UPDATE ON pm.projects
+sql/0002_tenant_foundation.sql:371:FOR EACH ROW EXECUTE FUNCTION pm.guard_project_tenant_immutable();
+sql/0002_tenant_foundation.sql-372-
+sql/0002_tenant_foundation.sql:373:-- Keep the existing owner-membership entrypoint but bind the row to its
+sql/0002_tenant_foundation.sql:374:-- immutable project tenant and require active tenant membership.
+sql/0002_tenant_foundation.sql:375:CREATE OR REPLACE FUNCTION pm.create_initial_owner_membership(p_project uuid)
+sql/0002_tenant_foundation.sql-376-RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-377-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-378-AS $$
+sql/0002_tenant_foundation.sql-379-DECLARE
+sql/0002_tenant_foundation.sql-380-  v_actor uuid;
+sql/0002_tenant_foundation.sql:381:  v_owner uuid;
+sql/0002_tenant_foundation.sql:382:  v_tenant uuid;
+sql/0002_tenant_foundation.sql-383-  v_sequence bigint;
+sql/0002_tenant_foundation.sql-384-BEGIN
+sql/0002_tenant_foundation.sql:385:  v_actor:=pm.require_runtime_identity();
+sql/0002_tenant_foundation.sql:386:  SELECT owner_user_id,tenant_id,memory_sequence
+sql/0002_tenant_foundation.sql:387:    INTO v_owner,v_tenant,v_sequence
+sql/0002_tenant_foundation.sql-388-    FROM pm.projects WHERE id=p_project;
+sql/0002_tenant_foundation.sql:389:  IF NOT FOUND OR v_owner<>v_actor OR v_sequence<>0
+sql/0002_tenant_foundation.sql:390:     OR NOT pm.is_active_tenant_member(v_tenant) THEN
+sql/0002_tenant_foundation.sql:391:    RAISE EXCEPTION 'INVALID_INITIAL_OWNER_MEMBERSHIP' USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-392-  END IF;
+sql/0002_tenant_foundation.sql-393-  IF EXISTS (SELECT 1 FROM pm.project_members WHERE project_id=p_project) THEN
+sql/0002_tenant_foundation.sql:394:    RAISE EXCEPTION 'INITIAL_OWNER_MEMBERSHIP_ALREADY_EXISTS';
+sql/0002_tenant_foundation.sql-395-  END IF;
+sql/0002_tenant_foundation.sql:396:  INSERT INTO pm.project_members(tenant_id,project_id,user_id,role,added_by)
+sql/0002_tenant_foundation.sql:397:  VALUES(v_tenant,p_project,v_actor,'OWNER',v_actor);
+sql/0002_tenant_foundation.sql-398-END;
+sql/0002_tenant_foundation.sql-399-$$;
+sql/0002_tenant_foundation.sql-400-
+sql/0002_tenant_foundation.sql:401:CREATE FUNCTION pm.prevent_project_owner_tenant_revocation()
+sql/0002_tenant_foundation.sql-402-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-403-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-404-AS $$
+sql/0002_tenant_foundation.sql-405-BEGIN
+sql/0002_tenant_foundation.sql-406-  IF TG_OP='DELETE' THEN
+sql/0002_tenant_foundation.sql:407:    RAISE EXCEPTION 'TENANT_MEMBERSHIP_HARD_DELETE_PROHIBITED'
+sql/0002_tenant_foundation.sql-408-      USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-409-  END IF;
+sql/0002_tenant_foundation.sql-410-  -- Use catalog membership rather than pg_has_role: PostgreSQL superusers
+sql/0002_tenant_foundation.sql-411-  -- implicitly pass pg_has_role checks but are not application identities.
+sql/0002_tenant_foundation.sql-412-  IF NOT EXISTS (
 --
--- Transaction model:
---   Every aggregate mutation must have exactly one corresponding event
---   for its aggregate version.
---   Event sequence allocation is database-controlled.
---   Event and projection writes must commit atomically.
--- ============================================================================
-
-BEGIN;
-
-DO $$
-BEGIN
-    IF current_setting('server_version_num')::integer < 160000 THEN
-        RAISE EXCEPTION 'PostgreSQL 16+ required';
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_catalog.pg_roles
-        WHERE rolname = current_user
-          AND rolsuper
-    ) THEN
-        RAISE EXCEPTION 'Trusted superuser bootstrap required';
-    END IF;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 1. Capability roles
--- --------------------------------------------------------------------------
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='pm_migrator') THEN
-        CREATE ROLE pm_migrator NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='pm_runtime') THEN
-        CREATE ROLE pm_runtime NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='pm_verifier') THEN
-        CREATE ROLE pm_verifier NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-    END IF;
-END;
-$$;
-
-DO $$
-DECLARE
-    r record;
-BEGIN
-    FOR r IN
-        SELECT *
-        FROM pg_roles
-        WHERE rolname IN ('pm_migrator','pm_runtime','pm_verifier')
-    LOOP
-        IF r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
-           OR r.rolreplication OR r.rolbypassrls OR r.rolcanlogin THEN
-            RAISE EXCEPTION 'Unsafe capability role: %',r.rolname;
-        END IF;
-    END LOOP;
-END;
-$$;
-
-CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
-
-CREATE SCHEMA pm AUTHORIZATION pm_migrator;
-REVOKE ALL ON SCHEMA pm FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA pm TO pm_runtime,pm_verifier;
-
-SET ROLE pm_migrator;
-
--- --------------------------------------------------------------------------
--- 2. Identity mapping
--- --------------------------------------------------------------------------
-
-CREATE TABLE pm.app_users (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    oidc_issuer text NOT NULL,
-    oidc_subject text NOT NULL,
-    email text,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (oidc_issuer,oidc_subject),
-    CHECK (length(btrim(oidc_issuer))>0),
-    CHECK (length(btrim(oidc_subject))>0)
-);
-
-CREATE TABLE pm.database_identities (
-    database_role name PRIMARY KEY,
-    user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    identity_kind text NOT NULL
-        CHECK (identity_kind IN ('RUNTIME','VERIFIER')),
-    enabled boolean NOT NULL DEFAULT true,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-
-CREATE FUNCTION pm.authenticated_actor()
-RETURNS uuid
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_user uuid;
-    v_kind text;
-BEGIN
-    IF NOT (
-        pg_has_role(session_user,'pm_runtime','member')
-        OR pg_has_role(session_user,'pm_verifier','member')
-    ) THEN
-        RAISE EXCEPTION 'APPLICATION_LOGIN_ROLE_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    SELECT user_id,identity_kind
-      INTO v_user,v_kind
-      FROM pm.database_identities
-     WHERE database_role=session_user::name
-       AND enabled;
-
-    IF v_user IS NULL THEN
-        RAISE EXCEPTION 'DATABASE_LOGIN_IDENTITY_NOT_MAPPED'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF pg_has_role(session_user,'pm_runtime','member')
-       AND v_kind<>'RUNTIME' THEN
-        RAISE EXCEPTION 'RUNTIME_IDENTITY_KIND_MISMATCH'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF pg_has_role(session_user,'pm_verifier','member')
-       AND v_kind<>'VERIFIER' THEN
-        RAISE EXCEPTION 'VERIFIER_IDENTITY_KIND_MISMATCH'
-            USING ERRCODE='42501';
-    END IF;
-
-    RETURN v_user;
-END;
-$$;
-
-CREATE FUNCTION pm.require_runtime_identity()
-RETURNS uuid
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_user uuid;
-BEGIN
-    IF NOT pg_has_role(session_user,'pm_runtime','member') THEN
-        RAISE EXCEPTION 'RUNTIME_LOGIN_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    v_user:=pm.authenticated_actor();
-    RETURN v_user;
-END;
-$$;
-
-CREATE FUNCTION pm.require_verifier_identity()
-RETURNS uuid
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_user uuid;
-BEGIN
-    IF NOT pg_has_role(session_user,'pm_verifier','member') THEN
-        RAISE EXCEPTION 'VERIFIER_LOGIN_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    v_user:=pm.authenticated_actor();
-    RETURN v_user;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 3. Projects and membership
--- --------------------------------------------------------------------------
-
-CREATE TABLE pm.projects (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    name text NOT NULL,
-    slug text NOT NULL UNIQUE,
-    description text NOT NULL DEFAULT '',
-    owner_user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    version integer NOT NULL DEFAULT 1 CHECK (version>0),
-    memory_sequence bigint NOT NULL DEFAULT 0 CHECK (memory_sequence>=0),
-    last_event_hash bytea,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK (length(btrim(name)) BETWEEN 1 AND 200),
-    CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,79}$'),
-    CHECK (
-        (memory_sequence=0 AND last_event_hash IS NULL)
-        OR
-        (memory_sequence>0 AND octet_length(last_event_hash)=32)
-    )
-);
-
-CREATE TABLE pm.project_members (
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    role text NOT NULL CHECK (role IN ('OWNER','EDITOR','VIEWER')),
-    added_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (project_id,user_id)
-);
-
-CREATE UNIQUE INDEX uq_project_single_owner
-    ON pm.project_members(project_id)
-    WHERE role='OWNER';
-
-CREATE FUNCTION pm.has_project_role(
-    p_project uuid,
-    p_actor uuid,
-    p_allowed text[]
-)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-    SELECT EXISTS (
-        SELECT 1
-        FROM pm.project_members m
-        WHERE m.project_id=p_project
-          AND m.user_id=p_actor
-          AND m.role=ANY(p_allowed)
-    );
-$$;
-
-CREATE FUNCTION pm.create_initial_owner_membership(
-    p_project uuid
-)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_actor uuid;
-    v_owner uuid;
-    v_sequence bigint;
-BEGIN
-    v_actor:=pm.require_runtime_identity();
-
-    SELECT owner_user_id,memory_sequence
-      INTO v_owner,v_sequence
-      FROM pm.projects
-     WHERE id=p_project
-     FOR UPDATE;
-
-    IF NOT FOUND OR v_owner<>v_actor OR v_sequence<>0 THEN
-        RAISE EXCEPTION 'INVALID_INITIAL_OWNER_MEMBERSHIP'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM pm.project_members WHERE project_id=p_project
-    ) THEN
-        RAISE EXCEPTION 'INITIAL_OWNER_MEMBERSHIP_ALREADY_EXISTS';
-    END IF;
-
-    INSERT INTO pm.project_members(project_id,user_id,role,added_by)
-    VALUES(p_project,v_actor,'OWNER',v_actor);
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 4. Snapshots and sessions
--- --------------------------------------------------------------------------
-
-CREATE TABLE pm.memory_snapshots (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    memory_sequence bigint NOT NULL CHECK (memory_sequence>=0),
-    event_hash bytea,
-    state_json jsonb NOT NULL,
-    state_sha256 bytea NOT NULL CHECK (octet_length(state_sha256)=32),
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK (
-        (memory_sequence=0 AND event_hash IS NULL)
-        OR
-        (memory_sequence>0 AND octet_length(event_hash)=32)
-    ),
-    UNIQUE(project_id,id),
-    UNIQUE(project_id,memory_sequence)
-);
-
-CREATE TABLE pm.sessions (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    status text NOT NULL
-        CHECK (status IN ('ACTIVE','COMPLETED','ABANDONED')),
-    version integer NOT NULL DEFAULT 1 CHECK (version>0),
-    start_memory_sequence bigint NOT NULL CHECK (start_memory_sequence>=0),
-    context_snapshot_id uuid NOT NULL,
-    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    ended_at timestamptz,
-    CHECK (
-        (status='ACTIVE' AND ended_at IS NULL)
-        OR
-        (status IN ('COMPLETED','ABANDONED') AND ended_at IS NOT NULL)
-    ),
-    UNIQUE(project_id,id),
-    UNIQUE(project_id,id,user_id),
-    FOREIGN KEY(project_id,context_snapshot_id)
-        REFERENCES pm.memory_snapshots(project_id,id)
-        DEFERRABLE INITIALLY DEFERRED
-);
-
--- --------------------------------------------------------------------------
--- 5. Objectives, decisions, tasks, evidence
--- --------------------------------------------------------------------------
-
-CREATE TABLE pm.objectives (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    title text NOT NULL,
-    description text NOT NULL DEFAULT '',
-    status text NOT NULL DEFAULT 'OPEN'
-        CHECK(status IN ('OPEN','ACHIEVED','CANCELLED')),
-    version integer NOT NULL DEFAULT 1 CHECK(version>0),
-    created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK(length(btrim(title)) BETWEEN 1 AND 300),
-    UNIQUE(project_id,id)
-);
-
-CREATE TABLE pm.decisions (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    title text NOT NULL,
-    rationale text NOT NULL DEFAULT '',
-    status text NOT NULL DEFAULT 'PROPOSED'
-        CHECK(status IN ('PROPOSED','APPROVED','REJECTED','SUPERSEDED')),
-    version integer NOT NULL DEFAULT 1 CHECK(version>0),
-    created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    approved_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    approved_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK(length(btrim(title)) BETWEEN 1 AND 300),
-    CHECK (
-        (status='APPROVED' AND approved_by IS NOT NULL AND approved_at IS NOT NULL)
-        OR
-        (status<>'APPROVED' AND approved_by IS NULL AND approved_at IS NULL)
-    ),
-    UNIQUE(project_id,id)
-);
-
-CREATE TABLE pm.tasks (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    title text NOT NULL,
-    status text NOT NULL DEFAULT 'READY'
-        CHECK(status IN ('READY','IN_PROGRESS','BLOCKED','DONE','CANCELLED')),
-    version integer NOT NULL DEFAULT 1 CHECK(version>0),
-    created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    completed_at timestamptz,
-    CHECK(length(btrim(title)) BETWEEN 1 AND 300),
-    CHECK (
-        (status='DONE' AND completed_at IS NOT NULL)
-        OR
-        (status<>'DONE' AND completed_at IS NULL)
-    ),
-    UNIQUE(project_id,id)
-);
-
-CREATE TABLE pm.evidence (
-    id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    evidence_type text NOT NULL
-        CHECK(evidence_type IN ('COMPLETION_PROOF','DECISION_SUPPORT','REFERENCE','OTHER')),
-    description text NOT NULL,
-    uri text,
-    verification_status text NOT NULL DEFAULT 'UNVERIFIED'
-        CHECK(verification_status IN ('UNVERIFIED','USER_REPORTED','VERIFIED','REJECTED')),
-    verified_by uuid REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    verified_at timestamptz,
-    verification_method text,
-    version integer NOT NULL DEFAULT 1 CHECK(version>0),
-    created_by uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CHECK (
-        (verification_status='VERIFIED'
-         AND verified_by IS NOT NULL
-         AND verified_at IS NOT NULL
-         AND verification_method IS NOT NULL
-         AND length(btrim(verification_method))>0)
-        OR
-        (verification_status<>'VERIFIED'
-         AND verified_by IS NULL
-         AND verified_at IS NULL
-         AND verification_method IS NULL)
-    ),
-    UNIQUE(project_id,id)
-);
-
--- --------------------------------------------------------------------------
--- 6. Event history and idempotency
--- --------------------------------------------------------------------------
-
-CREATE TABLE pm.memory_events (
-    event_id uuid PRIMARY KEY DEFAULT public.gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES pm.projects(id) ON DELETE RESTRICT,
-    project_sequence bigint,
-    event_type text NOT NULL,
-    event_schema_version integer NOT NULL DEFAULT 1
-        CHECK(event_schema_version=1),
-    aggregate_type text NOT NULL
-        CHECK(aggregate_type IN ('PROJECT','SESSION','OBJECTIVE','DECISION','TASK','EVIDENCE')),
-    aggregate_id uuid NOT NULL,
-    aggregate_version integer NOT NULL CHECK(aggregate_version>0),
-    event_index integer NOT NULL DEFAULT 1 CHECK(event_index=1),
-    actor_user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    session_id uuid,
-    payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object'),
-    before_state jsonb,
-    after_state jsonb NOT NULL CHECK(jsonb_typeof(after_state)='object'),
-    idempotency_key text NOT NULL,
-    correlation_id uuid NOT NULL,
-    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    previous_event_hash bytea,
-    event_hash bytea NOT NULL CHECK(octet_length(event_hash)=32),
-    CHECK(project_sequence>0),
-    UNIQUE(project_id,project_sequence),
-    UNIQUE(project_id,event_id),
-    UNIQUE(project_id,aggregate_type,aggregate_id,aggregate_version),
-    UNIQUE(project_id,idempotency_key),
-    FOREIGN KEY(project_id,session_id,actor_user_id)
-        REFERENCES pm.sessions(project_id,id,user_id)
-        DEFERRABLE INITIALLY DEFERRED
-);
-
-CREATE TABLE pm.idempotency_requests (
-    user_id uuid NOT NULL REFERENCES pm.app_users(id) ON DELETE RESTRICT,
-    operation text NOT NULL,
-    idempotency_key text NOT NULL,
-    request_sha256 bytea NOT NULL CHECK(octet_length(request_sha256)=32),
-    project_id uuid,
-    event_id uuid,
-    response_json jsonb,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY(user_id,operation,idempotency_key),
-    FOREIGN KEY(project_id,event_id)
-        REFERENCES pm.memory_events(project_id,event_id)
-        DEFERRABLE INITIALLY DEFERRED,
-    CHECK (
-        (project_id IS NULL AND event_id IS NULL AND response_json IS NULL)
-        OR
-        (project_id IS NOT NULL AND event_id IS NOT NULL AND response_json IS NOT NULL)
-    )
-);
-
-CREATE TABLE pm.event_evidence_refs (
-    project_id uuid NOT NULL,
-    event_id uuid NOT NULL,
-    evidence_id uuid NOT NULL,
-    PRIMARY KEY(project_id,event_id,evidence_id),
-    FOREIGN KEY(project_id,event_id)
-        REFERENCES pm.memory_events(project_id,event_id) ON DELETE RESTRICT,
-    FOREIGN KEY(project_id,evidence_id)
-        REFERENCES pm.evidence(project_id,id) ON DELETE RESTRICT
-);
-
-CREATE TABLE pm.task_evidence (
-    project_id uuid NOT NULL,
-    task_id uuid NOT NULL,
-    evidence_id uuid NOT NULL,
-    relationship_type text NOT NULL
-        CHECK(relationship_type IN ('COMPLETION_PROOF','SUPPORTING','REFERENCE')),
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY(project_id,task_id,evidence_id,relationship_type),
-    FOREIGN KEY(project_id,task_id)
-        REFERENCES pm.tasks(project_id,id) ON DELETE RESTRICT,
-    FOREIGN KEY(project_id,evidence_id)
-        REFERENCES pm.evidence(project_id,id) ON DELETE RESTRICT
-);
-
-CREATE INDEX ix_events_project_recorded
-    ON pm.memory_events(project_id,recorded_at);
-CREATE INDEX ix_events_aggregate
-    ON pm.memory_events(project_id,aggregate_type,aggregate_id,aggregate_version);
-CREATE INDEX ix_tasks_status ON pm.tasks(project_id,status);
-CREATE INDEX ix_evidence_status ON pm.evidence(project_id,verification_status);
-
--- --------------------------------------------------------------------------
--- 7. Aggregate state and transition validation
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.aggregate_state(p_project uuid,p_type text,p_id uuid)
-RETURNS jsonb
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v jsonb;
-BEGIN
-    CASE p_type
-        WHEN 'PROJECT' THEN
-            SELECT to_jsonb(x)-ARRAY['memory_sequence','last_event_hash','created_at']
-              INTO v FROM pm.projects x
-             WHERE x.id=p_id AND x.id=p_project;
-        WHEN 'SESSION' THEN
-            SELECT to_jsonb(x)-ARRAY['created_at']
-              INTO v FROM pm.sessions x
-             WHERE x.id=p_id AND x.project_id=p_project;
-        WHEN 'OBJECTIVE' THEN
-            SELECT to_jsonb(x)-ARRAY['created_at']
-              INTO v FROM pm.objectives x
-             WHERE x.id=p_id AND x.project_id=p_project;
-        WHEN 'DECISION' THEN
-            SELECT to_jsonb(x)-ARRAY['created_at']
-              INTO v FROM pm.decisions x
-             WHERE x.id=p_id AND x.project_id=p_project;
-        WHEN 'TASK' THEN
-            SELECT to_jsonb(x)-ARRAY['created_at']
-              INTO v FROM pm.tasks x
-             WHERE x.id=p_id AND x.project_id=p_project;
-        WHEN 'EVIDENCE' THEN
-            SELECT to_jsonb(x)-ARRAY['created_at']
-              INTO v FROM pm.evidence x
-             WHERE x.id=p_id AND x.project_id=p_project;
-        ELSE
-            RAISE EXCEPTION 'UNKNOWN_AGGREGATE_TYPE';
-    END CASE;
-
-    RETURN v;
-END;
-$$;
-
-CREATE FUNCTION pm.validate_transition(
-    p_type text,p_event text,p_version integer,
-    p_before jsonb,p_after jsonb,p_payload jsonb
-)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_from text;
-    v_to text;
-BEGIN
-    IF p_version=1 AND p_before IS NOT NULL THEN
-        RAISE EXCEPTION 'VERSION_1_MUST_HAVE_NULL_BEFORE_STATE';
-    END IF;
-
-    IF p_version>1 AND p_before IS NULL THEN
-        RAISE EXCEPTION 'LATER_VERSION_REQUIRES_BEFORE_STATE';
-    END IF;
-
-    v_from:=p_before->>'status';
-    v_to:=p_after->>'status';
-
-    IF p_payload ? 'from_status'
-       AND p_payload->>'from_status' IS DISTINCT FROM v_from THEN
-        RAISE EXCEPTION 'FROM_STATUS_MISMATCH';
-    END IF;
-
-    IF p_payload ? 'to_status'
-       AND p_payload->>'to_status' IS DISTINCT FROM v_to THEN
-        RAISE EXCEPTION 'TO_STATUS_MISMATCH';
-    END IF;
-
-    CASE p_type
-        WHEN 'PROJECT' THEN
-            IF (p_version=1 AND p_event<>'PROJECT_CREATED')
-               OR (p_version>1 AND p_event<>'PROJECT_UPDATED') THEN
-                RAISE EXCEPTION 'INVALID_PROJECT_EVENT';
-            END IF;
-
-        WHEN 'SESSION' THEN
-            IF p_version=1 THEN
-                IF p_event<>'SESSION_STARTED' OR v_to<>'ACTIVE' THEN
-                    RAISE EXCEPTION 'INVALID_SESSION_START';
-                END IF;
-            ELSIF p_event='SESSION_COMPLETED' THEN
-                IF v_from<>'ACTIVE' OR v_to<>'COMPLETED' THEN
-                    RAISE EXCEPTION 'INVALID_SESSION_COMPLETION';
-                END IF;
-            ELSIF p_event='SESSION_ABANDONED' THEN
-                IF v_from<>'ACTIVE' OR v_to<>'ABANDONED' THEN
-                    RAISE EXCEPTION 'INVALID_SESSION_ABANDONMENT';
-                END IF;
-            ELSE
-                RAISE EXCEPTION 'INVALID_SESSION_EVENT';
-            END IF;
-
-        WHEN 'OBJECTIVE' THEN
-            IF (p_version=1 AND p_event<>'OBJECTIVE_CREATED')
-               OR (p_version>1 AND p_event<>'OBJECTIVE_UPDATED') THEN
-                RAISE EXCEPTION 'INVALID_OBJECTIVE_EVENT';
-            END IF;
-
-        WHEN 'DECISION' THEN
-            IF p_version=1 THEN
-                IF p_event<>'DECISION_PROPOSED' OR v_to<>'PROPOSED' THEN
-                    RAISE EXCEPTION 'INVALID_DECISION_PROPOSAL';
-                END IF;
-            ELSIF v_from<>'PROPOSED'
-               OR (p_event,v_to) NOT IN (
-                    ('DECISION_APPROVED','APPROVED'),
-                    ('DECISION_REJECTED','REJECTED'),
-                    ('DECISION_SUPERSEDED','SUPERSEDED')
-               ) THEN
-                RAISE EXCEPTION 'INVALID_DECISION_TRANSITION';
-            END IF;
-
-        WHEN 'TASK' THEN
-            IF p_version=1 THEN
-                IF p_event<>'TASK_CREATED' OR v_to<>'READY' THEN
-                    RAISE EXCEPTION 'INVALID_TASK_CREATE';
-                END IF;
-            ELSIF p_event<>'TASK_STATUS_CHANGED'
-               OR NOT (
-                    (v_from='READY' AND v_to IN ('IN_PROGRESS','BLOCKED','CANCELLED'))
-                    OR (v_from='IN_PROGRESS' AND v_to IN ('BLOCKED','DONE','CANCELLED'))
-                    OR (v_from='BLOCKED' AND v_to IN ('IN_PROGRESS','CANCELLED'))
-               ) THEN
-                RAISE EXCEPTION 'INVALID_TASK_TRANSITION';
-            END IF;
-
-        WHEN 'EVIDENCE' THEN
-            IF p_version=1 THEN
-                IF p_event<>'EVIDENCE_REGISTERED'
-                   OR v_to NOT IN ('UNVERIFIED','USER_REPORTED') THEN
-                    RAISE EXCEPTION 'INVALID_EVIDENCE_REGISTRATION';
-                END IF;
-            ELSIF p_event<>'EVIDENCE_VERIFIED'
-               OR v_from NOT IN ('UNVERIFIED','USER_REPORTED')
-               OR v_to<>'VERIFIED' THEN
-                RAISE EXCEPTION 'INVALID_EVIDENCE_VERIFICATION';
-            END IF;
-    END CASE;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 8. Project authorization and projection-write guards
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.guard_project_write()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_actor uuid;
-    v_project uuid;
-BEGIN
-    v_actor:=pm.authenticated_actor();
-
-    IF TG_TABLE_NAME='projects' THEN
-        IF TG_OP='INSERT' THEN
-            IF NEW.owner_user_id<>v_actor
-               OR NEW.memory_sequence<>0
-               OR NEW.last_event_hash IS NOT NULL
-               OR NEW.version<>1 THEN
-                RAISE EXCEPTION 'INVALID_PROJECT_CREATION'
-                    USING ERRCODE='42501';
-            END IF;
-            RETURN NEW;
-        END IF;
-
-        IF NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
-           OR NEW.memory_sequence IS DISTINCT FROM OLD.memory_sequence
-           OR NEW.last_event_hash IS DISTINCT FROM OLD.last_event_hash THEN
-            -- Watermark changes are permitted only from the event trigger.
-            IF pg_trigger_depth()<2 THEN
-                RAISE EXCEPTION 'PROTECTED_PROJECT_COLUMN'
-                    USING ERRCODE='42501';
-            END IF;
-        END IF;
-
-        v_project:=OLD.id;
-    ELSIF TG_OP='DELETE' THEN
-        v_project:=OLD.project_id;
-    ELSE
-        v_project:=NEW.project_id;
-    END IF;
-
-    IF NOT pm.has_project_role(v_project,v_actor,ARRAY['OWNER','EDITOR']) THEN
-        RAISE EXCEPTION 'PROJECT_WRITE_MEMBERSHIP_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF TG_TABLE_NAME='memory_events'
-       AND NEW.actor_user_id<>v_actor THEN
-        RAISE EXCEPTION 'EVENT_ACTOR_IDENTITY_MISMATCH'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF TG_TABLE_NAME='decisions'
-       AND TG_OP='UPDATE'
-       AND NEW.status='APPROVED'
-       AND OLD.status<>'APPROVED'
-       AND NOT pm.has_project_role(v_project,v_actor,ARRAY['OWNER']) THEN
-        RAISE EXCEPTION 'ONLY_PROJECT_OWNER_CAN_APPROVE_DECISIONS'
-            USING ERRCODE='42501';
-    END IF;
-
-    RETURN CASE WHEN TG_OP='DELETE' THEN OLD ELSE NEW END;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 9. Event creation, sequence and hash chain
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.prepare_memory_event()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    p pm.projects%ROWTYPE;
-    v_expected bigint;
-    v_hash_input jsonb;
-BEGIN
-    IF NOT (NEW.payload ? 'expected_project_sequence') THEN
-        RAISE EXCEPTION 'EXPECTED_PROJECT_SEQUENCE_REQUIRED';
-    END IF;
-
-    v_expected:=(NEW.payload->>'expected_project_sequence')::bigint;
-
-    SELECT * INTO p
-      FROM pm.projects
-     WHERE id=NEW.project_id
-     FOR UPDATE;
-
-    IF NOT FOUND OR p.memory_sequence<>v_expected THEN
-        RAISE EXCEPTION 'STALE_PROJECT_SEQUENCE'
-            USING ERRCODE='40001';
-    END IF;
-
-    IF NEW.actor_user_id<>pm.authenticated_actor() THEN
-        RAISE EXCEPTION 'EVENT_ACTOR_IDENTITY_MISMATCH'
-            USING ERRCODE='42501';
-    END IF;
-
-    IF NOT pm.has_project_role(
-        NEW.project_id,NEW.actor_user_id,ARRAY['OWNER','EDITOR']
-    ) THEN
-        RAISE EXCEPTION 'EVENT_PROJECT_MEMBERSHIP_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    PERFORM pm.validate_transition(
-        NEW.aggregate_type,NEW.event_type,NEW.aggregate_version,
-        NEW.before_state,NEW.after_state,NEW.payload
-    );
-
-    NEW.project_sequence:=p.memory_sequence+1;
-    NEW.previous_event_hash:=p.last_event_hash;
-    NEW.recorded_at:=clock_timestamp();
-
-    v_hash_input:=jsonb_build_object(
-        'event_id',NEW.event_id,
-        'project_id',NEW.project_id,
-        'project_sequence',NEW.project_sequence,
-        'event_type',NEW.event_type,
-        'aggregate_type',NEW.aggregate_type,
-        'aggregate_id',NEW.aggregate_id,
-        'aggregate_version',NEW.aggregate_version,
-        'actor_user_id',NEW.actor_user_id,
-        'session_id',NEW.session_id,
-        'payload',NEW.payload,
-        'before_state',NEW.before_state,
-        'after_state',NEW.after_state,
-        'idempotency_key',NEW.idempotency_key,
-        'correlation_id',NEW.correlation_id,
-        'recorded_at',NEW.recorded_at,
-        'previous_event_hash',
-            CASE WHEN NEW.previous_event_hash IS NULL THEN NULL
-                 ELSE encode(NEW.previous_event_hash,'hex') END
-    );
-
-    NEW.event_hash:=public.digest(
-        convert_to(v_hash_input::text,'UTF8'),'sha256'
-    );
-
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION pm.advance_project_watermark()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-BEGIN
-    UPDATE pm.projects
-       SET memory_sequence=NEW.project_sequence,
-           last_event_hash=NEW.event_hash
-     WHERE id=NEW.project_id
-       AND memory_sequence=NEW.project_sequence-1
-       AND last_event_hash IS NOT DISTINCT FROM NEW.previous_event_hash;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'PROJECT_WATERMARK_CONFLICT'
-            USING ERRCODE='40001';
-    END IF;
-
-    RETURN NEW;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 10. Aggregate history validation
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.validate_aggregate_history(
-    p_project uuid,p_type text,p_id uuid
-)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_current jsonb;
-    v_version integer;
-    v_count integer;
-    v_previous jsonb;
-    e record;
-BEGIN
-    v_current:=pm.aggregate_state(p_project,p_type,p_id);
-
-    IF v_current IS NULL THEN
-        RAISE EXCEPTION 'AGGREGATE_PROJECTION_MISSING';
-    END IF;
-
-    v_version:=(v_current->>'version')::integer;
-
-    SELECT count(*) INTO v_count
-      FROM pm.memory_events
-     WHERE project_id=p_project
-       AND aggregate_type=p_type
-       AND aggregate_id=p_id;
-
-    IF v_count<>v_version THEN
-        RAISE EXCEPTION 'AGGREGATE_EVENT_COUNT_MISMATCH';
-    END IF;
-
-    v_previous:=NULL;
-
-    FOR e IN
-        SELECT *
-          FROM pm.memory_events
-         WHERE project_id=p_project
-           AND aggregate_type=p_type
-           AND aggregate_id=p_id
-         ORDER BY aggregate_version
-    LOOP
-        IF e.aggregate_version<>COALESCE((v_previous->>'version')::integer,0)+1 THEN
-            RAISE EXCEPTION 'AGGREGATE_VERSION_GAP';
-        END IF;
-
-        IF e.before_state IS DISTINCT FROM v_previous THEN
-            RAISE EXCEPTION 'AGGREGATE_BEFORE_STATE_CHAIN_MISMATCH';
-        END IF;
-
-        PERFORM pm.validate_transition(
-            e.aggregate_type,e.event_type,e.aggregate_version,
-            e.before_state,e.after_state,e.payload
-        );
-
-        v_previous:=e.after_state;
-    END LOOP;
-
-    IF v_previous IS DISTINCT FROM v_current THEN
-        RAISE EXCEPTION 'FINAL_PROJECTION_DIFFERS_FROM_EVENT_HISTORY';
-    END IF;
-END;
-$$;
-
-CREATE FUNCTION pm.check_projection_history_trigger()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_project uuid;
-    v_id uuid;
-    v_type text;
-BEGIN
-    IF TG_OP='DELETE' THEN
-        IF TG_TABLE_NAME='projects' THEN
-            v_project:=OLD.id;
-        ELSE
-            v_project:=OLD.project_id;
-        END IF;
-        v_id:=OLD.id;
-    ELSE
-        IF TG_TABLE_NAME='projects' THEN
-            v_project:=NEW.id;
-        ELSE
-            v_project:=NEW.project_id;
-        END IF;
-        v_id:=NEW.id;
-    END IF;
-
-    v_type:=CASE TG_TABLE_NAME
-        WHEN 'projects' THEN 'PROJECT'
-        WHEN 'sessions' THEN 'SESSION'
-        WHEN 'objectives' THEN 'OBJECTIVE'
-        WHEN 'decisions' THEN 'DECISION'
-        WHEN 'tasks' THEN 'TASK'
-        WHEN 'evidence' THEN 'EVIDENCE'
-    END;
-
-    PERFORM pm.validate_aggregate_history(v_project,v_type,v_id);
-    RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION pm.check_event_history_trigger()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-BEGIN
-    PERFORM pm.validate_aggregate_history(
-        NEW.project_id,NEW.aggregate_type,NEW.aggregate_id
-    );
-    RETURN NULL;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 11. Project owner and session snapshot invariants
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.validate_project_owner_final()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_project uuid;
-    v_owner uuid;
-    v_count integer;
-BEGIN
-    IF TG_OP='DELETE' THEN
-        IF TG_TABLE_NAME='projects' THEN
-            v_project:=OLD.id;
-        ELSE
-            v_project:=OLD.project_id;
-        END IF;
-    ELSIF TG_TABLE_NAME='projects' THEN
-        v_project:=NEW.id;
-    ELSE
-        v_project:=NEW.project_id;
-    END IF;
-
-    SELECT owner_user_id INTO v_owner
-      FROM pm.projects WHERE id=v_project;
-
-    IF NOT FOUND THEN
-        RETURN NULL;
-    END IF;
-
-    SELECT count(*) INTO v_count
-      FROM pm.project_members
-     WHERE project_id=v_project
-       AND user_id=v_owner
-       AND role='OWNER';
-
-    IF v_count<>1 THEN
-        RAISE EXCEPTION 'PROJECT_MUST_HAVE_EXACTLY_ONE_OWNER';
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION pm.guard_owner_membership()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-BEGIN
-    IF TG_OP='DELETE' AND OLD.role='OWNER' THEN
-        RAISE EXCEPTION 'OWNER_MEMBERSHIP_CANNOT_BE_DELETED';
-    END IF;
-
-    IF TG_OP='UPDATE'
-       AND (OLD.role='OWNER' OR NEW.role='OWNER') THEN
-        RAISE EXCEPTION 'OWNER_MEMBERSHIP_IS_IMMUTABLE';
-    END IF;
-
-    RETURN CASE WHEN TG_OP='DELETE' THEN OLD ELSE NEW END;
-END;
-$$;
-
-CREATE FUNCTION pm.validate_session_snapshot()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    s pm.sessions%ROWTYPE;
-    snap pm.memory_snapshots%ROWTYPE;
-BEGIN
-    SELECT * INTO s FROM pm.sessions WHERE id=NEW.id;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'SESSION_NOT_FOUND';
-    END IF;
-
-    SELECT * INTO snap
-      FROM pm.memory_snapshots
-     WHERE project_id=s.project_id
-       AND id=s.context_snapshot_id;
-
-    IF NOT FOUND OR snap.memory_sequence<>s.start_memory_sequence THEN
-        RAISE EXCEPTION 'SESSION_SNAPSHOT_WATERMARK_INVALID';
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION pm.guard_session_snapshot_update()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-BEGIN
-    IF NEW.context_snapshot_id IS DISTINCT FROM OLD.context_snapshot_id
-       OR NEW.start_memory_sequence IS DISTINCT FROM OLD.start_memory_sequence THEN
-        RAISE EXCEPTION 'SESSION_START_SNAPSHOT_IS_IMMUTABLE';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION pm.validate_snapshot()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_hash bytea;
-    v_event_hash bytea;
-BEGIN
-    v_hash:=public.digest(convert_to(NEW.state_json::text,'UTF8'),'sha256');
-
-    IF v_hash IS DISTINCT FROM NEW.state_sha256 THEN
-        RAISE EXCEPTION 'SNAPSHOT_CONTENT_HASH_MISMATCH';
-    END IF;
-
-    IF NEW.memory_sequence=0 THEN
-        IF NEW.event_hash IS NOT NULL THEN
-            RAISE EXCEPTION 'ZERO_SEQUENCE_SNAPSHOT_HAS_EVENT_HASH';
-        END IF;
-    ELSE
-        SELECT event_hash INTO v_event_hash
-          FROM pm.memory_events
-         WHERE project_id=NEW.project_id
-           AND project_sequence=NEW.memory_sequence;
-
-        IF v_event_hash IS NULL OR v_event_hash<>NEW.event_hash THEN
-            RAISE EXCEPTION 'SNAPSHOT_EVENT_WATERMARK_INVALID';
-        END IF;
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 12. Event/evidence bidirectional validation
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.validate_event_evidence_set()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_project uuid;
-    v_event uuid;
-    v_payload jsonb;
-    v_value jsonb;
-    v_uuid uuid;
-    v_expected jsonb;
-    v_actual jsonb;
-    v_count integer;
-BEGIN
-    v_project:=NEW.project_id;
-    v_event:=NEW.event_id;
-
-    SELECT payload->'evidence_ids'
-      INTO v_payload
-      FROM pm.memory_events
-     WHERE project_id=v_project AND event_id=v_event;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'EVENT_REFERENCE_EVENT_MISSING';
-    END IF;
-
-    v_payload:=COALESCE(v_payload,'[]'::jsonb);
-
-    IF jsonb_typeof(v_payload)<>'array' THEN
-        RAISE EXCEPTION 'EVIDENCE_IDS_MUST_BE_ARRAY';
-    END IF;
-
-    FOR v_value IN
-        SELECT value FROM jsonb_array_elements(v_payload)
-    LOOP
-        IF jsonb_typeof(v_value)<>'string' THEN
-            RAISE EXCEPTION 'EVIDENCE_ID_MUST_BE_STRING';
-        END IF;
-
-        BEGIN
-            v_uuid:=(v_value#>>'{}')::uuid;
-        EXCEPTION WHEN OTHERS THEN
-            RAISE EXCEPTION 'MALFORMED_EVIDENCE_UUID';
-        END;
-
-        SELECT count(*) INTO v_count
-          FROM jsonb_array_elements(v_payload) x
-         WHERE x.value=v_value;
-
-        IF v_count<>1 THEN
-            RAISE EXCEPTION 'DUPLICATE_EVIDENCE_ID_IN_EVENT_PAYLOAD';
-        END IF;
-
-        IF NOT EXISTS (
-            SELECT 1 FROM pm.evidence
-             WHERE project_id=v_project AND id=v_uuid
-        ) THEN
-            RAISE EXCEPTION 'MISSING_OR_CROSS_PROJECT_EVIDENCE';
-        END IF;
-    END LOOP;
-
-    SELECT COALESCE(
-        jsonb_agg(to_jsonb(evidence_id::text) ORDER BY evidence_id),
-        '[]'::jsonb
-    )
-    INTO v_actual
-    FROM pm.event_evidence_refs
-    WHERE project_id=v_project AND event_id=v_event;
-
-    SELECT COALESCE(
-        jsonb_agg(
-            to_jsonb((value#>>'{}')::uuid::text)
-            ORDER BY (value#>>'{}')::uuid
-        ),
-        '[]'::jsonb
-    )
-    INTO v_expected
-    FROM jsonb_array_elements(v_payload);
-
-    IF v_actual IS DISTINCT FROM v_expected THEN
-        RAISE EXCEPTION 'EVENT_EVIDENCE_REFERENCE_SET_MISMATCH';
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION pm.reject_immutable()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-BEGIN
-    RAISE EXCEPTION 'IMMUTABLE_TABLE';
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 13. Task completion proof
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.validate_task_completion()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_project uuid;
-    v_task uuid;
-    t pm.tasks%ROWTYPE;
-BEGIN
-    IF TG_TABLE_NAME='tasks' THEN
-        v_project:=NEW.project_id;
-        v_task:=NEW.id;
-    ELSE
-        v_project:=NEW.project_id;
-        v_task:=NEW.task_id;
-    END IF;
-
-    SELECT * INTO t
-      FROM pm.tasks
-     WHERE project_id=v_project AND id=v_task;
-
-    IF NOT FOUND OR t.status<>'DONE' THEN
-        RETURN NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1
-          FROM pm.task_evidence te
-          JOIN pm.evidence e
-            ON e.project_id=te.project_id AND e.id=te.evidence_id
-         WHERE te.project_id=t.project_id
-           AND te.task_id=t.id
-           AND te.relationship_type='COMPLETION_PROOF'
-           AND e.evidence_type='COMPLETION_PROOF'
-           AND e.verification_status='VERIFIED'
-    ) THEN
-        RAISE EXCEPTION 'TASK_DONE_REQUIRES_VERIFIED_COMPLETION_PROOF';
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 14. Controlled idempotency
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.acquire_idempotency(
-    p_operation text,
-    p_key text,
-    p_request_hash bytea
-)
-RETURNS TABLE(
-    acquired boolean,
-    replay_project_id uuid,
-    replay_event_id uuid,
-    replay_response jsonb
-)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_actor uuid;
-    v_row pm.idempotency_requests%ROWTYPE;
-BEGIN
-    v_actor:=pm.authenticated_actor();
-
-    IF p_key IS NULL OR length(btrim(p_key))=0
-       OR octet_length(p_request_hash)<>32 THEN
-        RAISE EXCEPTION 'INVALID_IDEMPOTENCY_INPUT';
-    END IF;
-
-    INSERT INTO pm.idempotency_requests(
-        user_id,operation,idempotency_key,request_sha256
-    )
-    VALUES(v_actor,p_operation,p_key,p_request_hash)
-    ON CONFLICT(user_id,operation,idempotency_key) DO NOTHING;
-
-    SELECT * INTO v_row
-      FROM pm.idempotency_requests
-     WHERE user_id=v_actor
-       AND operation=p_operation
-       AND idempotency_key=p_key
-     FOR UPDATE;
-
-    IF v_row.request_sha256<>p_request_hash THEN
-        RAISE EXCEPTION 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST'
-            USING ERRCODE='23505';
-    END IF;
-
-    IF v_row.response_json IS NOT NULL THEN
-        RETURN QUERY SELECT
-            false,v_row.project_id,v_row.event_id,v_row.response_json;
-    ELSE
-        RETURN QUERY SELECT
-            true,NULL::uuid,NULL::uuid,NULL::jsonb;
-    END IF;
-END;
-$$;
-
-CREATE FUNCTION pm.complete_idempotency(
-    p_operation text,
-    p_key text,
-    p_project uuid,
-    p_event uuid,
-    p_response jsonb
-)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_actor uuid;
-BEGIN
-    v_actor:=pm.authenticated_actor();
-
-    UPDATE pm.idempotency_requests
-       SET project_id=p_project,
-           event_id=p_event,
-           response_json=p_response
-     WHERE user_id=v_actor
-       AND operation=p_operation
-       AND idempotency_key=p_key
-       AND project_id IS NULL
-       AND event_id IS NULL
-       AND response_json IS NULL;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'IDEMPOTENCY_COMPLETION_NOT_ALLOWED';
-    END IF;
-END;
-$$;
-
-CREATE FUNCTION pm.validate_idempotency_final()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    r pm.idempotency_requests%ROWTYPE;
-BEGIN
-    SELECT * INTO r
-      FROM pm.idempotency_requests
-     WHERE user_id=NEW.user_id
-       AND operation=NEW.operation
-       AND idempotency_key=NEW.idempotency_key;
-
-    IF NOT FOUND THEN
-        RETURN NULL;
-    END IF;
-
-    IF r.project_id IS NULL OR r.event_id IS NULL OR r.response_json IS NULL THEN
-        RAISE EXCEPTION 'INCOMPLETE_IDEMPOTENCY_REQUEST_AT_COMMIT';
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pm.memory_events
-         WHERE project_id=r.project_id AND event_id=r.event_id
-    ) THEN
-        RAISE EXCEPTION 'IDEMPOTENCY_EVENT_REFERENCE_INVALID';
-    END IF;
-
-    RETURN NULL;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 15. Idempotent evidence verification
--- --------------------------------------------------------------------------
-
-CREATE FUNCTION pm.verify_evidence(
-    p_project uuid,
-    p_evidence uuid,
-    p_expected_sequence bigint,
-    p_method text,
-    p_idempotency_key text,
-    p_request_hash bytea,
-    p_correlation uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog,pm,pg_temp
-AS $$
-DECLARE
-    v_actor uuid;
-    v_acquired boolean;
-    v_replay jsonb;
-    v_project_row pm.projects%ROWTYPE;
-    v_evidence pm.evidence%ROWTYPE;
-    v_event uuid;
-    v_new_version integer;
-    v_sequence bigint;
-    v_before jsonb;
-    v_after jsonb;
-    v_response jsonb;
-BEGIN
-    v_actor:=pm.require_verifier_identity();
-
-    IF p_method IS NULL OR length(btrim(p_method))=0 THEN
-        RAISE EXCEPTION 'VERIFICATION_METHOD_REQUIRED';
-    END IF;
-
-    IF NOT pm.has_project_role(
-        p_project,v_actor,ARRAY['OWNER','EDITOR']
-    ) THEN
-        RAISE EXCEPTION 'VERIFIER_PROJECT_MEMBERSHIP_REQUIRED'
-            USING ERRCODE='42501';
-    END IF;
-
-    SELECT acquired,replay_response
-      INTO v_acquired,v_replay
-      FROM pm.acquire_idempotency(
-          'EVIDENCE_VERIFY',p_idempotency_key,p_request_hash
-      );
-
-    IF NOT v_acquired THEN
-        RETURN v_replay;
-    END IF;
-
-    SELECT * INTO v_project_row
-      FROM pm.projects
-     WHERE id=p_project
-     FOR UPDATE;
-
-    IF NOT FOUND OR v_project_row.memory_sequence<>p_expected_sequence THEN
-        RAISE EXCEPTION 'STALE_PROJECT_SEQUENCE'
-            USING ERRCODE='40001';
-    END IF;
-
-    SELECT * INTO v_evidence
-      FROM pm.evidence
-     WHERE project_id=p_project AND id=p_evidence
-     FOR UPDATE;
-
-    IF NOT FOUND
-       OR v_evidence.verification_status NOT IN ('UNVERIFIED','USER_REPORTED') THEN
-        RAISE EXCEPTION 'EVIDENCE_NOT_ELIGIBLE_FOR_VERIFICATION';
-    END IF;
-
-    v_before:=to_jsonb(v_evidence)-ARRAY['created_at'];
-    v_new_version:=v_evidence.version+1;
-    v_event:=public.gen_random_uuid();
-
-    UPDATE pm.evidence
-       SET verification_status='VERIFIED',
-           verified_by=v_actor,
-           verified_at=clock_timestamp(),
-           verification_method=p_method,
-           version=v_new_version
-     WHERE project_id=p_project AND id=p_evidence;
-
-    v_after:=pm.aggregate_state(p_project,'EVIDENCE',p_evidence);
-
-    INSERT INTO pm.memory_events(
-        event_id,project_id,event_type,aggregate_type,aggregate_id,
-        aggregate_version,event_index,actor_user_id,payload,before_state,
-        after_state,idempotency_key,correlation_id,event_hash
-    )
-    VALUES(
-        v_event,p_project,'EVIDENCE_VERIFIED','EVIDENCE',p_evidence,
-        v_new_version,1,v_actor,
-        jsonb_build_object(
-            'operation','VERIFY',
-            'from_status',v_evidence.verification_status,
-            'to_status','VERIFIED',
-            'expected_project_sequence',p_expected_sequence,
-            'evidence_ids',jsonb_build_array(p_evidence::text)
-        ),
-        v_before,v_after,
-        'EVIDENCE_VERIFY:'||p_idempotency_key,
-        p_correlation,decode(repeat('00',32),'hex')
-    );
-
-    INSERT INTO pm.event_evidence_refs(project_id,event_id,evidence_id)
-    VALUES(p_project,v_event,p_evidence);
-
-    SELECT project_sequence INTO v_sequence
-      FROM pm.memory_events
-     WHERE project_id=p_project AND event_id=v_event;
-
-    v_response:=jsonb_build_object(
-        'evidence_id',p_evidence,
-        'evidence_version',v_new_version,
-        'project_sequence',v_sequence,
-        'event_id',v_event
-    );
-
-    PERFORM pm.complete_idempotency(
-        'EVIDENCE_VERIFY',p_idempotency_key,p_project,v_event,v_response
-    );
-
-    RETURN v_response;
-END;
-$$;
-
--- --------------------------------------------------------------------------
--- 16. Trigger installation
--- --------------------------------------------------------------------------
-
-CREATE TRIGGER trg_project_guard
-BEFORE INSERT OR UPDATE ON pm.projects
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_session_guard
-BEFORE INSERT OR UPDATE ON pm.sessions
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_objective_guard
-BEFORE INSERT OR UPDATE ON pm.objectives
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_decision_guard
-BEFORE INSERT OR UPDATE ON pm.decisions
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_task_guard
-BEFORE INSERT OR UPDATE ON pm.tasks
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_evidence_guard
-BEFORE INSERT OR UPDATE ON pm.evidence
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_snapshot_guard
-BEFORE INSERT ON pm.memory_snapshots
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_event_guard
-BEFORE INSERT ON pm.memory_events
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_task_evidence_guard
-BEFORE INSERT ON pm.task_evidence
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_event_evidence_guard
-BEFORE INSERT ON pm.event_evidence_refs
-FOR EACH ROW EXECUTE FUNCTION pm.guard_project_write();
-
-CREATE TRIGGER trg_prepare_event
-BEFORE INSERT ON pm.memory_events
-FOR EACH ROW EXECUTE FUNCTION pm.prepare_memory_event();
-
-CREATE TRIGGER trg_advance_watermark
-AFTER INSERT ON pm.memory_events
-FOR EACH ROW EXECUTE FUNCTION pm.advance_project_watermark();
-
-CREATE TRIGGER trg_event_immutable
-BEFORE UPDATE OR DELETE ON pm.memory_events
-FOR EACH ROW EXECUTE FUNCTION pm.reject_immutable();
-
-CREATE TRIGGER trg_snapshot_immutable
-BEFORE UPDATE OR DELETE ON pm.memory_snapshots
-FOR EACH ROW EXECUTE FUNCTION pm.reject_immutable();
-
-CREATE TRIGGER trg_event_refs_immutable
-BEFORE UPDATE OR DELETE ON pm.event_evidence_refs
-FOR EACH ROW EXECUTE FUNCTION pm.reject_immutable();
-
-CREATE TRIGGER trg_membership_guard
-BEFORE UPDATE OR DELETE ON pm.project_members
-FOR EACH ROW EXECUTE FUNCTION pm.guard_owner_membership();
-
-CREATE CONSTRAINT TRIGGER ctr_project_owner_final
-AFTER INSERT OR UPDATE OR DELETE ON pm.projects
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_project_owner_final();
-
-CREATE CONSTRAINT TRIGGER ctr_membership_owner_final
-AFTER INSERT OR UPDATE OR DELETE ON pm.project_members
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_project_owner_final();
-
-CREATE CONSTRAINT TRIGGER ctr_project_history
-AFTER INSERT OR UPDATE ON pm.projects
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_session_history
-AFTER INSERT OR UPDATE ON pm.sessions
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_objective_history
-AFTER INSERT OR UPDATE ON pm.objectives
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_decision_history
-AFTER INSERT OR UPDATE ON pm.decisions
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_task_history
-AFTER INSERT OR UPDATE ON pm.tasks
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_evidence_history
-AFTER INSERT OR UPDATE ON pm.evidence
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_projection_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_event_history
-AFTER INSERT ON pm.memory_events
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.check_event_history_trigger();
-
-CREATE CONSTRAINT TRIGGER ctr_event_evidence_from_event
-AFTER INSERT ON pm.memory_events
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_event_evidence_set();
-
-CREATE CONSTRAINT TRIGGER ctr_event_evidence_from_ref
-AFTER INSERT ON pm.event_evidence_refs
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_event_evidence_set();
-
-CREATE CONSTRAINT TRIGGER ctr_session_snapshot
-AFTER INSERT OR UPDATE ON pm.sessions
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_session_snapshot();
-
-CREATE TRIGGER trg_session_snapshot_immutable
-BEFORE UPDATE ON pm.sessions
-FOR EACH ROW EXECUTE FUNCTION pm.guard_session_snapshot_update();
-
-CREATE CONSTRAINT TRIGGER ctr_snapshot_validate
-AFTER INSERT ON pm.memory_snapshots
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_snapshot();
-
-CREATE CONSTRAINT TRIGGER ctr_idempotency_complete
-AFTER INSERT OR UPDATE ON pm.idempotency_requests
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_idempotency_final();
-
-CREATE CONSTRAINT TRIGGER ctr_task_completion
-AFTER INSERT OR UPDATE ON pm.tasks
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_task_completion();
-
-CREATE CONSTRAINT TRIGGER ctr_task_completion_link
-AFTER INSERT ON pm.task_evidence
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION pm.validate_task_completion();
-
--- --------------------------------------------------------------------------
--- 17. Row-level security
--- --------------------------------------------------------------------------
-
-ALTER TABLE pm.projects ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.project_members ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.memory_snapshots ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.objectives ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.decisions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.tasks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.evidence ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.memory_events ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.event_evidence_refs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.task_evidence ENABLE ROW LEVEL SECURITY;
-ALTER TABLE pm.app_users ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY app_users_self_read ON pm.app_users
-FOR SELECT TO pm_runtime,pm_verifier
-USING(id=pm.authenticated_actor());
-
-CREATE POLICY projects_member_read ON pm.projects
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY projects_owner_insert ON pm.projects
-FOR INSERT TO pm_runtime
-WITH CHECK(owner_user_id=pm.require_runtime_identity());
-
-CREATE POLICY projects_member_update ON pm.projects
-FOR UPDATE TO pm_runtime
-USING(pm.has_project_role(id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
-WITH CHECK(pm.has_project_role(id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
-
-CREATE POLICY members_member_read ON pm.project_members
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY snapshots_member_read ON pm.memory_snapshots
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY sessions_member_read ON pm.sessions
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY objectives_member_read ON pm.objectives
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY decisions_member_read ON pm.decisions
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY tasks_member_read ON pm.tasks
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY evidence_member_read ON pm.evidence
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY events_member_read ON pm.memory_events
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY event_refs_member_read ON pm.event_evidence_refs
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
-CREATE POLICY task_evidence_member_read ON pm.task_evidence
-FOR SELECT TO pm_runtime,pm_verifier
-USING(pm.has_project_role(project_id,pm.authenticated_actor(),
-                          ARRAY['OWNER','EDITOR','VIEWER']));
-
--- --------------------------------------------------------------------------
--- 18. Ownership, revokes and grants
--- --------------------------------------------------------------------------
-
--- Every SECURITY DEFINER function is created while SET ROLE pm_migrator
--- is active; therefore pm_migrator owns it.
--- All functions have a fixed search_path.
--- No SECURITY DEFINER function is exposed by PUBLIC EXECUTE.
-
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pm FROM PUBLIC;
-REVOKE ALL ON ALL TABLES IN SCHEMA pm FROM PUBLIC;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA pm FROM PUBLIC;
-
--- Application roles cannot access the identity mapping or idempotency rows.
-REVOKE ALL ON pm.database_identities FROM pm_runtime,pm_verifier;
-REVOKE ALL ON pm.idempotency_requests FROM pm_runtime,pm_verifier;
-
--- Application roles cannot modify membership directly.
-REVOKE ALL ON pm.project_members FROM pm_runtime,pm_verifier;
-
--- No direct verifier DML.
-REVOKE INSERT,UPDATE,DELETE ON
-    pm.projects,pm.sessions,pm.objectives,pm.decisions,pm.tasks,
-    pm.evidence,pm.memory_snapshots,pm.memory_events,
-    pm.event_evidence_refs,pm.task_evidence
-FROM pm_verifier;
-
--- Read grants; RLS enforces project membership.
-GRANT SELECT ON
-    pm.app_users,pm.projects,pm.project_members,pm.memory_snapshots,
-    pm.sessions,pm.objectives,pm.decisions,pm.tasks,pm.evidence,
-    pm.memory_events,pm.event_evidence_refs,pm.task_evidence
-TO pm_runtime,pm_verifier;
-
--- Runtime project creation: only business columns may be supplied.
-GRANT INSERT(id,name,slug,description,owner_user_id)
-ON pm.projects TO pm_runtime;
-
--- Runtime project updates: protected owner and watermark fields excluded.
-GRANT UPDATE(name,description,version)
-ON pm.projects TO pm_runtime;
-
--- Runtime projections: column-level INSERT/UPDATE.
-GRANT INSERT(id,project_id,user_id,status,version,start_memory_sequence,
-             context_snapshot_id,started_at,ended_at)
-ON pm.sessions TO pm_runtime;
-GRANT UPDATE(status,version,ended_at)
-ON pm.sessions TO pm_runtime;
-
-GRANT INSERT(id,project_id,title,description,status,version,created_by)
-ON pm.objectives TO pm_runtime;
-GRANT UPDATE(title,description,status,version)
-ON pm.objectives TO pm_runtime;
-
-GRANT INSERT(id,project_id,title,rationale,status,version,created_by,
-             approved_by,approved_at)
-ON pm.decisions TO pm_runtime;
-GRANT UPDATE(title,rationale,status,version,approved_by,approved_at)
-ON pm.decisions TO pm_runtime;
-
-GRANT INSERT(id,project_id,title,status,version,created_by,completed_at)
-ON pm.tasks TO pm_runtime;
-GRANT UPDATE(title,status,version,completed_at)
-ON pm.tasks TO pm_runtime;
-
-GRANT INSERT(id,project_id,evidence_type,description,uri,
-             verification_status,version,created_by)
-ON pm.evidence TO pm_runtime;
-GRANT UPDATE(description,uri,version)
-ON pm.evidence TO pm_runtime;
-
-GRANT INSERT(id,project_id,memory_sequence,event_hash,state_json,state_sha256)
-ON pm.memory_snapshots TO pm_runtime;
-
-GRANT INSERT(
-    event_id,project_id,event_type,event_schema_version,aggregate_type,
-    aggregate_id,aggregate_version,event_index,actor_user_id,session_id,
-    payload,before_state,after_state,idempotency_key,correlation_id,event_hash
-)
-ON pm.memory_events TO pm_runtime;
-
-GRANT INSERT(project_id,event_id,evidence_id)
-ON pm.event_evidence_refs TO pm_runtime;
-
-GRANT INSERT(project_id,task_id,evidence_id,relationship_type)
-ON pm.task_evidence TO pm_runtime;
-
--- Function entrypoints.
-GRANT EXECUTE ON FUNCTION pm.authenticated_actor() TO pm_runtime,pm_verifier;
-GRANT EXECUTE ON FUNCTION pm.require_runtime_identity() TO pm_runtime;
-GRANT EXECUTE ON FUNCTION pm.require_verifier_identity() TO pm_verifier;
-GRANT EXECUTE ON FUNCTION pm.create_initial_owner_membership(uuid) TO pm_runtime;
-
-GRANT EXECUTE ON FUNCTION
-    pm.acquire_idempotency(text,text,bytea)
-TO pm_runtime,pm_verifier;
-
-GRANT EXECUTE ON FUNCTION
-    pm.complete_idempotency(text,text,uuid,uuid,jsonb)
-TO pm_runtime;
-
-GRANT EXECUTE ON FUNCTION
-    pm.verify_evidence(uuid,uuid,bigint,text,text,bytea,uuid)
-TO pm_verifier;
-
--- No application schema creation.
-REVOKE CREATE ON SCHEMA pm FROM PUBLIC,pm_runtime,pm_verifier;
-
-RESET ROLE;
-COMMIT;
-```
-
----
-
-## 5. Complete privilege and authorization matrix
-
-The table below describes the intended effective privileges after the migration's revokes and grants. `—` means no privilege.
-
-### 5.1 Login and capability roles
-
-| Capability | Runtime login | Verifier login | `pm_runtime` | `pm_verifier` | `pm_migrator` | Trusted DBA |
-|---|---:|---:|---:|---:|---:|---:|
-| LOGIN | Yes | Yes | No | No | No | Yes |
-| SELECT project data | Membership/RLS | Membership/RLS | Granted/RLS | Granted/RLS | Owner | Yes |
-| INSERT project | Via capability role | — | Column-limited | — | Yes | Yes |
-| UPDATE project metadata | Via capability role | — | Column-limited | — | Yes | Yes |
-| UPDATE project owner | — | — | — | — | Yes | Yes |
-| UPDATE event watermark | — | — | — | — | Yes | Yes |
-| INSERT sessions/tasks/objectives/decisions | Via capability role | — | Column-limited | — | Yes | Yes |
-| INSERT evidence | Via capability role | — | Column-limited | — | Yes | Yes |
-| UPDATE verification metadata | — | Through function only | — | — | Yes | Yes |
-| INSERT event history | Via capability role | Through function only | Granted | — | Yes | Yes |
-| UPDATE/DELETE event history | — | — | — | — | Yes | Yes |
-| INSERT membership | Through helper only | — | No direct grant | — | Yes | Yes |
-| UPDATE/DELETE membership | — | — | — | — | Yes | Yes |
-| SELECT identity mapping | — | — | — | — | Yes | Yes |
-| SELECT idempotency records | — | — | — | — | Yes | Yes |
-| Execute identity helper | Via capability role | Via capability role | Granted | Granted | Yes | Yes |
-| Execute idempotency acquire | Via capability role | Via capability role | Granted | Granted | Yes | Yes |
-| Execute idempotency completion | Via capability role | — | Granted | — | Yes | Yes |
-| Execute evidence verification | — | Yes | — | Granted | Yes | Yes |
-| Create schema objects | — | — | — | — | Owner | Yes |
-
-### 5.2 Table-level privilege summary
-
-| Table | Runtime | Verifier | `pm_migrator` owner | Authorization boundary |
-|---|---|---|---|---|
-| `app_users` | SELECT, RLS | SELECT, RLS | All | Own user identity |
-| `database_identities` | — | — | All | SECURITY DEFINER lookup |
-| `projects` | SELECT, column INSERT/UPDATE | SELECT, RLS | All | Project membership; owner immutable |
-| `project_members` | SELECT only | SELECT only | All | Controlled owner helper |
-| `memory_snapshots` | SELECT, INSERT | SELECT | All | Membership and immutable snapshot validation |
-| `sessions` | SELECT, column INSERT/UPDATE | SELECT | All | Membership and immutable start snapshot |
-| `objectives` | SELECT, column INSERT/UPDATE | SELECT | All | Membership and event history |
-| `decisions` | SELECT, column INSERT/UPDATE | SELECT | All | Membership; owner approval rule |
-| `tasks` | SELECT, column INSERT/UPDATE | SELECT | All | Membership and completion proof |
-| `evidence` | SELECT, limited INSERT/UPDATE | SELECT | All | Verification fields protected |
-| `memory_events` | SELECT, INSERT | SELECT | All | Actor identity, membership, immutable history |
-| `idempotency_requests` | — | — | All | SECURITY DEFINER only |
-| `event_evidence_refs` | SELECT, INSERT | SELECT | All | Deferred bidirectional validation |
-| `task_evidence` | SELECT, INSERT | SELECT | All | Project membership and completion-proof validation |
-
-**Important identity boundary:** a runtime login must be mapped to one application user in `database_identities`. A shared login cannot safely represent different end users. The database administrator must provision login roles and map them to application users. The application must never let a model choose the database login.
-
----
-
-## 6. Corrected transaction examples A–G
-
-All examples below use `READ COMMITTED`. The backend must compute a canonical SHA-256 request hash and retain it across retries.
-
-### A. Project creation
-
-`user_id`, `project_id`, and `event_id` are separate identifiers.
-
-```sql
-BEGIN;
-
-SELECT *
-FROM pm.acquire_idempotency(
-    'PROJECT_CREATE',
-    :idempotency_key,
-    decode(:request_sha256_hex,'hex')
-);
-
--- If acquired=false:
--- Return replay_response and COMMIT without creating anything.
--- If acquired=true, continue.
-
-INSERT INTO pm.projects(
-    id,name,slug,description,owner_user_id
-)
-VALUES(
-    :project_id,
-    :project_name,
-    :project_slug,
-    :project_description,
-    pm.require_runtime_identity()
-);
-
-SELECT pm.create_initial_owner_membership(:project_id);
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,event_index,actor_user_id,payload,
-    before_state,after_state,idempotency_key,correlation_id,event_hash
-)
-VALUES(
-    :event_id,
-    :project_id,
-    'PROJECT_CREATED',
-    'PROJECT',
-    :project_id,
-    1,
-    1,
-    pm.require_runtime_identity(),
-    jsonb_build_object(
-        'operation','CREATE',
-        'expected_project_sequence',0,
-        'evidence_ids','[]'::jsonb
-    ),
-    NULL,
-    pm.aggregate_state(:project_id,'PROJECT',:project_id),
-    'PROJECT_CREATE:'||:idempotency_key,
-    :correlation_id,
-    decode(repeat('00',32),'hex')
-);
-
-SELECT pm.complete_idempotency(
-    'PROJECT_CREATE',
-    :idempotency_key,
-    :project_id,
-    :event_id,
-    jsonb_build_object('project_id',:project_id)
-);
-
-COMMIT;
-```
-
-### B. Normal project update
-
-The runtime role has column-level UPDATE permission on `name`, `description`, and `version`. It cannot modify ownership or event watermarks.
-
-```sql
-BEGIN;
-
-SELECT *
-FROM pm.acquire_idempotency(
-    'PROJECT_UPDATE',
-    :idempotency_key,
-    decode(:request_sha256_hex,'hex')
-);
-
--- Replay path: return replay_response and COMMIT.
-
-SELECT id,version,memory_sequence
-FROM pm.projects
-WHERE id=:project_id
-FOR UPDATE;
-
--- Capture the exact locked state before the update.
-SELECT pm.aggregate_state(:project_id,'PROJECT',:project_id)
-INTO TEMP TABLE project_before_state;
-
-UPDATE pm.projects
-SET name=:new_name,
-    description=:new_description,
-    version=version+1
-WHERE id=:project_id
-  AND memory_sequence=:expected_project_sequence;
-
--- Require exactly one updated row in the backend.
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,actor_user_id,payload,before_state,after_state,
-    idempotency_key,correlation_id,event_hash
-)
-SELECT
-    :event_id,
-    :project_id,
-    'PROJECT_UPDATED',
-    'PROJECT',
-    :project_id,
-    p.version,
-    pm.require_runtime_identity(),
-    jsonb_build_object(
-        'operation','UPDATE',
-        'expected_project_sequence',:expected_project_sequence,
-        'evidence_ids','[]'::jsonb
-    ),
-    b.json_state,
-    pm.aggregate_state(:project_id,'PROJECT',:project_id),
-    'PROJECT_UPDATE:'||:idempotency_key,
-    :correlation_id,
-    decode(repeat('00',32),'hex')
-FROM pm.projects p
-CROSS JOIN LATERAL (
-    SELECT json_state FROM project_before_state
-) b
-WHERE p.id=:project_id;
-
-SELECT pm.complete_idempotency(
-    'PROJECT_UPDATE',
-    :idempotency_key,
-    :project_id,
-    :event_id,
-    jsonb_build_object('project_id',:project_id)
-);
-
-COMMIT;
-```
-
-### C. Task creation and completion
-
-Task creation:
-
-```sql
-BEGIN;
-
-INSERT INTO pm.tasks(
-    id,project_id,title,status,version,created_by
-)
-VALUES(
-    :task_id,:project_id,:title,'READY',1,
-    pm.require_runtime_identity()
-);
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,actor_user_id,payload,before_state,after_state,
-    idempotency_key,correlation_id,event_hash
-)
-VALUES(
-    :event_id,:project_id,'TASK_CREATED','TASK',:task_id,
-    1,pm.require_runtime_identity(),
-    jsonb_build_object(
-        'expected_project_sequence',:expected_project_sequence,
-        'to_status','READY',
-        'evidence_ids','[]'::jsonb
-    ),
-    NULL,
-    pm.aggregate_state(:project_id,'TASK',:task_id),
-    :idempotency_key,:correlation_id,
-    decode(repeat('00',32),'hex')
-);
-
-COMMIT;
-```
-
-Task completion requires previously registered and verified completion evidence linked to the task:
-
-```sql
-BEGIN;
-
-SELECT *
-FROM pm.tasks
-WHERE project_id=:project_id AND id=:task_id
-FOR UPDATE;
-
-UPDATE pm.tasks
-SET status='DONE',
-    completed_at=clock_timestamp(),
-    version=version+1
-WHERE project_id=:project_id
-  AND id=:task_id
-  AND status='IN_PROGRESS';
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,actor_user_id,payload,before_state,after_state,
-    idempotency_key,correlation_id,event_hash
-)
-VALUES(
-    :event_id,:project_id,'TASK_STATUS_CHANGED','TASK',:task_id,
-    :new_task_version,pm.require_runtime_identity(),
-    jsonb_build_object(
-        'expected_project_sequence',:expected_project_sequence,
-        'from_status','IN_PROGRESS',
-        'to_status','DONE',
-        'evidence_ids','[]'::jsonb
-    ),
-    :before_task_state::jsonb,
-    pm.aggregate_state(:project_id,'TASK',:task_id),
-    :idempotency_key,:correlation_id,
-    decode(repeat('00',32),'hex')
-);
-
-COMMIT;
-```
-
-The deferred completion constraint rejects the transaction if a verified `COMPLETION_PROOF` is not linked.
-
-### D. Session creation with immutable snapshot
-
-The snapshot captures the project watermark before the `SESSION_STARTED` event.
-
-```sql
-BEGIN;
-
-SELECT id,memory_sequence,last_event_hash
-FROM pm.projects
-WHERE id=:project_id
-FOR UPDATE;
-
-INSERT INTO pm.memory_snapshots(
-    id,project_id,memory_sequence,event_hash,state_json,state_sha256
-)
-VALUES(
-    :snapshot_id,
-    :project_id,
-    :current_memory_sequence,
-    :current_event_hash,
-    :snapshot_json::jsonb,
-    public.digest(
-        convert_to((:snapshot_json::jsonb)::text,'UTF8'),
-        'sha256'
-    )
-);
-
-INSERT INTO pm.sessions(
-    id,project_id,user_id,status,version,
-    start_memory_sequence,context_snapshot_id
-)
-VALUES(
-    :session_id,
-    :project_id,
-    pm.require_runtime_identity(),
-    'ACTIVE',
-    1,
-    :current_memory_sequence,
-    :snapshot_id
-);
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,actor_user_id,session_id,payload,
-    before_state,after_state,idempotency_key,correlation_id,event_hash
-)
-VALUES(
-    :event_id,:project_id,'SESSION_STARTED','SESSION',:session_id,
-    1,pm.require_runtime_identity(),:session_id,
-    jsonb_build_object(
-        'expected_project_sequence',:current_memory_sequence,
-        'to_status','ACTIVE',
-        'evidence_ids','[]'::jsonb
-    ),
-    NULL,
-    pm.aggregate_state(:project_id,'SESSION',:session_id),
-    :idempotency_key,:correlation_id,
-    decode(repeat('00',32),'hex')
-);
-
-COMMIT;
-```
-
-### E. Evidence registration
-
-```sql
-BEGIN;
-
-INSERT INTO pm.evidence(
-    id,project_id,evidence_type,description,uri,
-    verification_status,version,created_by
-)
-VALUES(
-    :evidence_id,:project_id,:evidence_type,:description,:uri,
-    'USER_REPORTED',1,pm.require_runtime_identity()
-);
-
-INSERT INTO pm.memory_events(
-    event_id,project_id,event_type,aggregate_type,aggregate_id,
-    aggregate_version,actor_user_id,payload,before_state,after_state,
-    idempotency_key,correlation_id,event_hash
-)
-VALUES(
-    :event_id,:project_id,'EVIDENCE_REGISTERED','EVIDENCE',:evidence_id,
-    1,pm.require_runtime_identity(),
-    jsonb_build_object(
-        'expected_project_sequence',:expected_project_sequence,
-        'to_status','USER_REPORTED',
-        'evidence_ids','[]'::jsonb
-    ),
-    NULL,
-    pm.aggregate_state(:project_id,'EVIDENCE',:evidence_id),
-    :idempotency_key,:correlation_id,
-    decode(repeat('00',32),'hex')
-);
-
-COMMIT;
-```
-
-### F. Evidence verification
-
-The verifier does not update the evidence table or insert the event directly.
-
-```sql
-BEGIN;
-
-SELECT pm.verify_evidence(
-    :project_id,
-    :evidence_id,
-    :expected_project_sequence,
-    :verification_method,
-    :idempotency_key,
-    decode(:request_sha256_hex,'hex'),
-    :correlation_id
-);
-
-COMMIT;
-```
-
-The verification function:
-
-1. Derives the actor from the verifier login.
-2. Checks project membership.
-3. Acquires the idempotency key.
-4. Returns the saved result if the request has already succeeded.
-5. Locks the project and evidence rows.
-6. Updates verification metadata.
-7. Inserts the verification event and evidence reference.
-8. Completes the idempotency record.
-9. Commits all changes atomically.
-
-### G. Idempotent retry and replay
-
-```sql
-BEGIN;
-
-SELECT *
-FROM pm.acquire_idempotency(
-    'PROJECT_UPDATE',
-    :idempotency_key,
-    decode(:request_sha256_hex,'hex')
-);
-
--- acquired=false:
---   Return replay_response.
---   Do not repeat the operation.
+sql/0002_tenant_foundation.sql-422-    RETURN NEW;
+sql/0002_tenant_foundation.sql-423-  END IF;
+sql/0002_tenant_foundation.sql-424-  IF NEW.status IS DISTINCT FROM 'ACTIVE'
+sql/0002_tenant_foundation.sql-425-     AND EXISTS (
+sql/0002_tenant_foundation.sql-426-       SELECT 1 FROM pm.projects p
+sql/0002_tenant_foundation.sql:427:        WHERE p.tenant_id=OLD.tenant_id AND p.owner_user_id=OLD.user_id
+sql/0002_tenant_foundation.sql-428-     ) THEN
+sql/0002_tenant_foundation.sql:429:    RAISE EXCEPTION 'PROJECT_OWNER_MUST_TRANSFER_OWNERSHIP_BEFORE_TENANT_REVOCATION'
+sql/0002_tenant_foundation.sql-430-      USING ERRCODE='23514';
+sql/0002_tenant_foundation.sql-431-  END IF;
+sql/0002_tenant_foundation.sql-432-  RETURN NEW;
+sql/0002_tenant_foundation.sql-433-END;
+sql/0002_tenant_foundation.sql-434-$$;
+sql/0002_tenant_foundation.sql:435:CREATE TRIGGER trg_tenant_membership_owner_guard
+sql/0002_tenant_foundation.sql:436:BEFORE UPDATE OF status OR DELETE ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql:437:FOR EACH ROW EXECUTE FUNCTION pm.prevent_project_owner_tenant_revocation();
+sql/0002_tenant_foundation.sql-438-
+sql/0002_tenant_foundation.sql:439:-- Tenant-owner invariant: an ACTIVE tenant must retain an active TENANT_OWNER.
+sql/0002_tenant_foundation.sql:440:CREATE FUNCTION pm.validate_tenant_owner_final()
+sql/0002_tenant_foundation.sql-441-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-442-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-443-AS $$
+sql/0002_tenant_foundation.sql:444:DECLARE v_tenant uuid;
+sql/0002_tenant_foundation.sql-445-BEGIN
+sql/0002_tenant_foundation.sql:446:  IF TG_TABLE_NAME='tenants' THEN
+sql/0002_tenant_foundation.sql:447:    v_tenant:=COALESCE(NEW.id,OLD.id);
+sql/0002_tenant_foundation.sql-448-  ELSE
+sql/0002_tenant_foundation.sql:449:    v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
+sql/0002_tenant_foundation.sql-450-  END IF;
+sql/0002_tenant_foundation.sql:451:  IF EXISTS (SELECT 1 FROM pm.tenants WHERE id=v_tenant AND status='ACTIVE')
+sql/0002_tenant_foundation.sql-452-     AND NOT EXISTS (
+sql/0002_tenant_foundation.sql:453:       SELECT 1 FROM pm.tenant_memberships
+sql/0002_tenant_foundation.sql:454:        WHERE tenant_id=v_tenant AND role='TENANT_OWNER' AND status='ACTIVE'
+sql/0002_tenant_foundation.sql-455-     ) THEN
+sql/0002_tenant_foundation.sql:456:    RAISE EXCEPTION 'ACTIVE_TENANT_REQUIRES_ACTIVE_OWNER'
+sql/0002_tenant_foundation.sql-457-      USING ERRCODE='23514';
+sql/0002_tenant_foundation.sql-458-  END IF;
+sql/0002_tenant_foundation.sql-459-  RETURN NULL;
+sql/0002_tenant_foundation.sql-460-END;
+sql/0002_tenant_foundation.sql-461-$$;
+sql/0002_tenant_foundation.sql:462:CREATE CONSTRAINT TRIGGER ctr_tenant_owner_after_tenant
+sql/0002_tenant_foundation.sql:463:AFTER INSERT OR UPDATE ON pm.tenants
+sql/0002_tenant_foundation.sql-464-DEFERRABLE INITIALLY DEFERRED
+sql/0002_tenant_foundation.sql:465:FOR EACH ROW EXECUTE FUNCTION pm.validate_tenant_owner_final();
+sql/0002_tenant_foundation.sql:466:CREATE CONSTRAINT TRIGGER ctr_tenant_owner_after_membership
+sql/0002_tenant_foundation.sql:467:AFTER INSERT OR UPDATE OR DELETE ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql-468-DEFERRABLE INITIALLY DEFERRED
+sql/0002_tenant_foundation.sql:469:FOR EACH ROW EXECUTE FUNCTION pm.validate_tenant_owner_final();
+sql/0002_tenant_foundation.sql-470-
+sql/0002_tenant_foundation.sql:471:-- Append-only audit records for membership and tenant lifecycle mutations.
+sql/0002_tenant_foundation.sql:472:CREATE FUNCTION pm.touch_tenant_updated_at()
+sql/0002_tenant_foundation.sql-473-RETURNS trigger LANGUAGE plpgsql
+sql/0002_tenant_foundation.sql-474-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-475-AS $$
+sql/0002_tenant_foundation.sql-476-BEGIN
+sql/0002_tenant_foundation.sql-477-  NEW.updated_at:=clock_timestamp();
+sql/0002_tenant_foundation.sql-478-  RETURN NEW;
+sql/0002_tenant_foundation.sql-479-END;
+sql/0002_tenant_foundation.sql-480-$$;
+sql/0002_tenant_foundation.sql-481-
+sql/0002_tenant_foundation.sql:482:CREATE FUNCTION pm.prevent_tenant_hard_delete()
+sql/0002_tenant_foundation.sql-483-RETURNS trigger LANGUAGE plpgsql
+sql/0002_tenant_foundation.sql-484-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-485-AS $$
+sql/0002_tenant_foundation.sql-486-BEGIN
+sql/0002_tenant_foundation.sql:487:  RAISE EXCEPTION 'TENANT_HARD_DELETE_PROHIBITED: use a lifecycle status'
+sql/0002_tenant_foundation.sql-488-    USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-489-END;
+sql/0002_tenant_foundation.sql-490-$$;
+sql/0002_tenant_foundation.sql:491:CREATE TRIGGER trg_tenants_no_hard_delete
+sql/0002_tenant_foundation.sql:492:BEFORE DELETE ON pm.tenants
+sql/0002_tenant_foundation.sql:493:FOR EACH ROW EXECUTE FUNCTION pm.prevent_tenant_hard_delete();
+sql/0002_tenant_foundation.sql-494-
+sql/0002_tenant_foundation.sql-495-CREATE FUNCTION pm.prevent_project_membership_hard_delete()
+sql/0002_tenant_foundation.sql-496-RETURNS trigger LANGUAGE plpgsql
+sql/0002_tenant_foundation.sql-497-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-498-AS $$
+sql/0002_tenant_foundation.sql-499-BEGIN
+sql/0002_tenant_foundation.sql:500:  RAISE EXCEPTION 'PROJECT_MEMBERSHIP_HARD_DELETE_PROHIBITED: use REVOKED status'
+sql/0002_tenant_foundation.sql-501-    USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-502-END;
+sql/0002_tenant_foundation.sql-503-$$;
+sql/0002_tenant_foundation.sql-504-CREATE TRIGGER trg_project_members_no_hard_delete
+sql/0002_tenant_foundation.sql-505-BEFORE DELETE ON pm.project_members
+sql/0002_tenant_foundation.sql-506-FOR EACH ROW EXECUTE FUNCTION pm.prevent_project_membership_hard_delete();
+sql/0002_tenant_foundation.sql:507:CREATE TRIGGER trg_tenants_touch_updated_at
+sql/0002_tenant_foundation.sql:508:BEFORE UPDATE ON pm.tenants
+sql/0002_tenant_foundation.sql:509:FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+sql/0002_tenant_foundation.sql:510:CREATE TRIGGER trg_tenant_memberships_touch_updated_at
+sql/0002_tenant_foundation.sql:511:BEFORE UPDATE ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql:512:FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+sql/0002_tenant_foundation.sql-513-CREATE TRIGGER trg_project_members_touch_updated_at
+sql/0002_tenant_foundation.sql-514-BEFORE UPDATE ON pm.project_members
+sql/0002_tenant_foundation.sql:515:FOR EACH ROW EXECUTE FUNCTION pm.touch_tenant_updated_at();
+sql/0002_tenant_foundation.sql-516-
+sql/0002_tenant_foundation.sql:517:CREATE FUNCTION pm.record_tenant_audit()
+sql/0002_tenant_foundation.sql-518-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+sql/0002_tenant_foundation.sql-519-SET search_path=pg_catalog,pm,pg_temp
+sql/0002_tenant_foundation.sql-520-AS $$
+sql/0002_tenant_foundation.sql-521-DECLARE
+sql/0002_tenant_foundation.sql:522:  v_tenant uuid;
+sql/0002_tenant_foundation.sql-523-  v_actor uuid;
+sql/0002_tenant_foundation.sql-524-  v_subject uuid;
+sql/0002_tenant_foundation.sql-525-  v_details jsonb;
+sql/0002_tenant_foundation.sql-526-BEGIN
+sql/0002_tenant_foundation.sql:527:  IF TG_TABLE_NAME='tenants' THEN
+sql/0002_tenant_foundation.sql:528:    v_tenant:=COALESCE(NEW.id,OLD.id);
+sql/0002_tenant_foundation.sql-529-    v_actor:=COALESCE(NEW.updated_by,NEW.created_by,OLD.updated_by,OLD.created_by);
+sql/0002_tenant_foundation.sql-530-    v_details:=jsonb_build_object('status',COALESCE(NEW.status,OLD.status));
+sql/0002_tenant_foundation.sql:531:  ELSIF TG_TABLE_NAME='tenant_memberships' THEN
+sql/0002_tenant_foundation.sql:532:    v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
+sql/0002_tenant_foundation.sql-533-    v_subject:=COALESCE(NEW.user_id,OLD.user_id);
+sql/0002_tenant_foundation.sql-534-    v_actor:=COALESCE(NEW.updated_by,NEW.revoked_by,NEW.created_by,
+sql/0002_tenant_foundation.sql-535-                      OLD.updated_by,OLD.revoked_by,OLD.created_by);
+sql/0002_tenant_foundation.sql-536-    v_details:=jsonb_build_object('role',COALESCE(NEW.role,OLD.role),
+sql/0002_tenant_foundation.sql-537-      'status',COALESCE(NEW.status,OLD.status));
+sql/0002_tenant_foundation.sql-538-  ELSE
+sql/0002_tenant_foundation.sql:539:    v_tenant:=COALESCE(NEW.tenant_id,OLD.tenant_id);
+sql/0002_tenant_foundation.sql-540-    v_subject:=COALESCE(NEW.user_id,OLD.user_id);
+sql/0002_tenant_foundation.sql-541-    v_actor:=COALESCE(NEW.revoked_by,NEW.updated_by,NEW.added_by,
+sql/0002_tenant_foundation.sql-542-                      OLD.revoked_by,OLD.updated_by,OLD.added_by);
+sql/0002_tenant_foundation.sql-543-    v_details:=jsonb_build_object('project_id',COALESCE(NEW.project_id,OLD.project_id),
+sql/0002_tenant_foundation.sql-544-      'role',COALESCE(NEW.role,OLD.role),'status',COALESCE(NEW.status,OLD.status));
+sql/0002_tenant_foundation.sql-545-  END IF;
+sql/0002_tenant_foundation.sql-546-  IF v_actor IS NULL THEN
+sql/0002_tenant_foundation.sql:547:    RAISE EXCEPTION 'TENANT_AUDIT_ACTOR_REQUIRED' USING ERRCODE='23502';
+sql/0002_tenant_foundation.sql-548-  END IF;
+sql/0002_tenant_foundation.sql:549:  INSERT INTO pm.tenant_audit_events(tenant_id,actor_user_id,subject_user_id,event_type,details)
+sql/0002_tenant_foundation.sql:550:  VALUES(v_tenant,v_actor,v_subject,TG_TABLE_NAME||'_'||lower(TG_OP),v_details);
+sql/0002_tenant_foundation.sql-551-  RETURN NULL;
+sql/0002_tenant_foundation.sql-552-END;
+sql/0002_tenant_foundation.sql-553-$$;
+sql/0002_tenant_foundation.sql-554-
+sql/0002_tenant_foundation.sql-555--- Bootstrap provenance is recorded before FORCE RLS is enabled. It is not an
+sql/0002_tenant_foundation.sql-556--- event in the immutable Project history and does not alter any event hash.
+sql/0002_tenant_foundation.sql-557-DO $$
+sql/0002_tenant_foundation.sql:558:DECLARE v_tenant uuid; v_actor uuid;
+sql/0002_tenant_foundation.sql-559-BEGIN
+sql/0002_tenant_foundation.sql:560:  SELECT id,created_by INTO v_tenant,v_actor FROM pm.tenants ORDER BY created_at LIMIT 1;
+sql/0002_tenant_foundation.sql:561:  IF v_tenant IS NOT NULL THEN
+sql/0002_tenant_foundation.sql:562:    INSERT INTO pm.tenant_audit_events(tenant_id,actor_user_id,event_type,details)
+sql/0002_tenant_foundation.sql:563:    VALUES(v_tenant,v_actor,'M1_LEGACY_BOOTSTRAP_COMPLETED',
+sql/0002_tenant_foundation.sql:564:      jsonb_build_object('project_count',(SELECT count(*) FROM pm.projects)));
+sql/0002_tenant_foundation.sql-565-  END IF;
+sql/0002_tenant_foundation.sql-566-END $$;
+sql/0002_tenant_foundation.sql-567-
+sql/0002_tenant_foundation.sql:568:CREATE TRIGGER trg_tenant_audit
+sql/0002_tenant_foundation.sql:569:AFTER INSERT OR UPDATE ON pm.tenants
+sql/0002_tenant_foundation.sql:570:FOR EACH ROW EXECUTE FUNCTION pm.record_tenant_audit();
+sql/0002_tenant_foundation.sql:571:CREATE TRIGGER trg_tenant_membership_audit
+sql/0002_tenant_foundation.sql:572:AFTER INSERT OR UPDATE OR DELETE ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql:573:FOR EACH ROW EXECUTE FUNCTION pm.record_tenant_audit();
+sql/0002_tenant_foundation.sql-574-CREATE TRIGGER trg_project_membership_audit
+sql/0002_tenant_foundation.sql-575-AFTER INSERT OR UPDATE OR DELETE ON pm.project_members
+sql/0002_tenant_foundation.sql:576:FOR EACH ROW EXECUTE FUNCTION pm.record_tenant_audit();
+sql/0002_tenant_foundation.sql:577:CREATE TRIGGER trg_tenant_audit_immutable
+sql/0002_tenant_foundation.sql:578:BEFORE UPDATE OR DELETE ON pm.tenant_audit_events
+sql/0002_tenant_foundation.sql-579-FOR EACH ROW EXECUTE FUNCTION pm.reject_immutable();
+sql/0002_tenant_foundation.sql-580-
+sql/0002_tenant_foundation.sql:581:-- Replace the permissive pre-M1 policies before installing tenant-aware ones.
+sql/0002_tenant_foundation.sql-582-DROP POLICY IF EXISTS projects_member_read ON pm.projects;
+sql/0002_tenant_foundation.sql:583:DROP POLICY IF EXISTS projects_owner_insert ON pm.projects;
+sql/0002_tenant_foundation.sql-584-DROP POLICY IF EXISTS projects_member_update ON pm.projects;
+sql/0002_tenant_foundation.sql-585-DROP POLICY IF EXISTS members_member_read ON pm.project_members;
+sql/0002_tenant_foundation.sql-586-DROP POLICY IF EXISTS snapshots_member_read ON pm.memory_snapshots;
+sql/0002_tenant_foundation.sql-587-DROP POLICY IF EXISTS sessions_member_read ON pm.sessions;
+sql/0002_tenant_foundation.sql-588-DROP POLICY IF EXISTS objectives_member_read ON pm.objectives;
 --
--- acquired=true:
---   Perform the operation and insert its event.
---   Call complete_idempotency before COMMIT.
-
-COMMIT;
-```
-
-For an ambiguous commit:
-
-- Reconnect using the same authenticated database identity.
-- Reuse the same operation, key, and request hash.
-- If the previous transaction committed, return the stored response.
-- If it rolled back, acquire the key and execute again.
-- If the same key is presented with a different hash, reject it.
-
-Concurrent requests serialize through the unique idempotency key and row lock. This design assumes `READ COMMITTED`; retry serialization failures when a caller deliberately uses a stricter isolation level.
-
----
-
-## 7. Function and trigger dependency audit
-
-### 7.1 Function call graph
-
-| Entry point | Calls | Security | Application EXECUTE |
-|---|---|---|---|
-| `authenticated_actor()` | `database_identities` | DEFINER | Runtime, verifier |
-| `require_runtime_identity()` | `authenticated_actor()` | DEFINER | Runtime |
-| `require_verifier_identity()` | `authenticated_actor()` | DEFINER | Verifier |
-| `has_project_role()` | `project_members` | DEFINER | No direct grant |
-| `create_initial_owner_membership(uuid)` | Runtime identity, project, membership | DEFINER | Runtime |
-| `aggregate_state(uuid,text,uuid)` | Aggregate projection tables | DEFINER | No direct grant |
-| `validate_transition(...)` | None | DEFINER | No direct grant |
-| `guard_project_write()` | Identity and membership helpers | DEFINER | Trigger only |
-| `prepare_memory_event()` | Identity, membership, transition validator | DEFINER | Trigger only |
-| `advance_project_watermark()` | Project update | DEFINER | Trigger only |
-| `validate_aggregate_history(...)` | Aggregate state, events, transition validator | DEFINER | No direct grant |
-| `check_projection_history_trigger()` | Aggregate history | DEFINER | Trigger only |
-| `check_event_history_trigger()` | Aggregate history | DEFINER | Trigger only |
-| `validate_project_owner_final()` | Projects and membership | DEFINER | Trigger only |
-| `validate_session_snapshot()` | Sessions and snapshots | DEFINER | Trigger only |
-| `validate_snapshot()` | Snapshot and event history | DEFINER | Trigger only |
-| `validate_event_evidence_set()` | Events, evidence, references | DEFINER | Trigger only |
-| `validate_task_completion()` | Tasks, task evidence, evidence | DEFINER | Trigger only |
-| `acquire_idempotency(...)` | Identity and idempotency table | DEFINER | Runtime, verifier |
-| `complete_idempotency(...)` | Identity and idempotency table | DEFINER | Runtime |
-| `validate_idempotency_final()` | Idempotency and event tables | DEFINER | Trigger only |
-| `verify_evidence(...)` | Verifier identity, membership, idempotency, projections, events | DEFINER | Verifier |
-
-All functions are created while `SET ROLE pm_migrator` is active. Thus, their owner is `pm_migrator`. All SECURITY DEFINER functions specify:
-
-```sql
-SET search_path = pg_catalog,pm,pg_temp
-```
-
-PUBLIC EXECUTE is revoked after function creation.
-
-### 7.2 Trigger audit
-
-| Trigger | Table | Timing | Function |
-|---|---|---|---|
-| Project guard | projects | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Session guard | sessions | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Objective guard | objectives | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Decision guard | decisions | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Task guard | tasks | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Evidence guard | evidence | BEFORE INSERT/UPDATE | `guard_project_write()` |
-| Snapshot guard | memory_snapshots | BEFORE INSERT | `guard_project_write()` |
-| Event guard | memory_events | BEFORE INSERT | `guard_project_write()` |
-| Prepare event | memory_events | BEFORE INSERT | `prepare_memory_event()` |
-| Advance watermark | memory_events | AFTER INSERT | `advance_project_watermark()` |
-| Event immutable | memory_events | BEFORE UPDATE/DELETE | `reject_immutable()` |
-| Snapshot immutable | memory_snapshots | BEFORE UPDATE/DELETE | `reject_immutable()` |
-| Project owner final | projects | Deferred constraint | `validate_project_owner_final()` |
-| Membership owner final | project_members | Deferred constraint | `validate_project_owner_final()` |
-| Projection history | Aggregate projections | Deferred constraint | `check_projection_history_trigger()` |
-| Event history | memory_events | Deferred constraint | `check_event_history_trigger()` |
-| Event evidence from event | memory_events | Deferred constraint | `validate_event_evidence_set()` |
-| Event evidence from reference | event_evidence_refs | Deferred constraint | `validate_event_evidence_set()` |
-| Session snapshot | sessions | Deferred constraint | `validate_session_snapshot()` |
-| Snapshot validation | memory_snapshots | Deferred constraint | `validate_snapshot()` |
-| Idempotency completeness | idempotency_requests | Deferred constraint | `validate_idempotency_final()` |
-| Task completion | tasks | Deferred constraint | `validate_task_completion()` |
-| Task completion link | task_evidence | Deferred constraint | `validate_task_completion()` |
-
-**PostgreSQL syntax note:** Deferrable triggers must be created with `CREATE CONSTRAINT TRIGGER`, not ordinary `CREATE TRIGGER`. The corrected definitions above use the constraint-trigger form.
-
----
-
-## 8. Static consistency audit
-
-| Required check | Result |
-|---|---|
-| Baseline SHA matches requested SHA | PASS |
-| Baseline SQL block extracted completely | PASS |
-| Baseline beginning and ending identified | PASS |
-| Internal Test 18 label recorded as defect | PASS |
-| `verify_event_chain(uuid)` missing-function grant | Not present in retrieved privilege section |
-| Identity mapping accessed by invoker functions | Corrected to SECURITY DEFINER identity lookup |
-| Application SELECT on identity mapping | Revoked |
-| Runtime direct access to idempotency records | Revoked |
-| Idempotency acquisition and completion access | SECURITY DEFINER |
-| Evidence verification replay | Implemented through idempotency acquisition |
-| Same key/different hash | Explicit rejection |
-| Concurrent duplicate verification | Serialized by idempotency row and project lock |
-| Project membership authorization | RLS and explicit write checks |
-| Direct membership changes | Revoked |
-| Direct verifier evidence writes | Revoked |
-| Event/evidence validation on event insertion | Added |
-| Event/evidence validation on reference insertion | Added |
-| Missing evidence references | Rejected by set comparison |
-| Extra evidence references | Rejected by set comparison |
-| Malformed UUID references | Rejected |
-| Duplicate UUIDs in payload | Rejected |
-| Cross-project references | Rejected by composite foreign keys and validation |
-| Project update privilege/example | Column-limited update path provided |
-| Deferred project-owner syntax | Constraint trigger form used |
-| SECURITY DEFINER owner | Created under `pm_migrator` |
-| SECURITY DEFINER search path | Explicit fixed path |
-| PUBLIC EXECUTE | Revoked |
-| Runtime function EXECUTE | Explicit entrypoint grants |
-| Verifier function EXECUTE | Explicit entrypoint grants |
-| Aggregate event count | Checked against projection version |
-| Aggregate version continuity | Checked |
-| Before/after state chain | Checked |
-| Session snapshot reference | Deferred validation |
-| Snapshot content hash | Deferred validation |
-| Task completion proof | Deferred validation |
-
-### Checks that cannot be established statically
-
-The following require PostgreSQL 16 execution and must not be represented as already verified:
-
-1. Successful parsing and creation of every object.
-2. Actual PostgreSQL privilege resolution for nested SECURITY DEFINER calls.
-3. Runtime and verifier login membership behavior using real provisioned roles.
-4. RLS behavior for every table and policy combination.
-5. Deferred trigger execution order under the actual transaction examples.
-6. Concurrent idempotency acquisition using separate database connections.
-7. Recovery after a real connection loss during an ambiguous commit.
-8. Event hash-chain correctness across a long event history.
-9. Snapshot correctness against a full replay of the event log.
-10. Correctness of all transaction examples under actual PostgreSQL execution.
-
-There are also implementation points that need another independent review before execution:
-
-- The project-update example's temporary-table state capture should be made a concrete backend transaction implementation and checked for exact row cardinality.
-- The trigger-depth exception used for internal project watermark updates needs execution-level verification.
-- `pm_migrator` owns the objects and bypasses ordinary RLS as table owner; every exposed SECURITY DEFINER entrypoint must therefore retain explicit authorization checks.
-- The migration's bootstrap requires extension-creation privileges for `pgcrypto`.
-- The login-to-user mapping and OIDC identity provisioning remain trusted-administrator/backend responsibilities.
-
----
-
-## 9. PostgreSQL execution status
-
-The local environment does not expose `psql`, `postgres`, or `pg_ctl`.
-
-**PostgreSQL 16 execution: NOT EXECUTED.**
-
-No migration execution, permission test, trigger test, concurrent transaction test, Python test, or production database operation has been performed.
-
-No repository files were modified. No commits, branches, issues, or pull requests were created. DEC-01 through DEC-05 remain unchanged. ChatGPT/MCP integration has not been verified.
-
-## 10. Remaining risks and final readiness verdict
-
-The retrieved baseline's critical privilege and transaction defects are now explicitly identified, and the corrective implementation above addresses them at the SQL-design level.
-
-However, I need to be precise about the delivery status: **the SQL above is not yet a verified replacement for the exact 1,584-line baseline.** In particular, the static review does not establish that the condensed integrated SQL has preserved every accepted behavior and every original object dependency from that baseline. The transaction examples and trigger-depth behavior also need independent scrutiny.
-
-### Final verdict: NOT READY
-
-The baseline identity is confirmed, and the Test 20 defects have been addressed in the proposed consolidated SQL design. But I cannot honestly call the migration executable, verified, or ready for independent execution until the complete SQL has been reconciled against every original object and parsed and exercised on PostgreSQL 16.
-
-I am stopping here as requested.
+sql/0002_tenant_foundation.sql-605-DROP POLICY IF EXISTS evidence_runtime_update ON pm.evidence;
+sql/0002_tenant_foundation.sql-606-DROP POLICY IF EXISTS events_runtime_insert ON pm.memory_events;
+sql/0002_tenant_foundation.sql-607-DROP POLICY IF EXISTS event_refs_runtime_insert ON pm.event_evidence_refs;
+sql/0002_tenant_foundation.sql-608-DROP POLICY IF EXISTS task_evidence_runtime_insert ON pm.task_evidence;
+sql/0002_tenant_foundation.sql-609-
+sql/0002_tenant_foundation.sql:610:-- RLS is forced on all tenant and Project-owned tables. pm_migrator is a
+sql/0002_tenant_foundation.sql:611:-- NOLOGIN/NOBYPASSRLS owner for SECURITY DEFINER business/validation functions;
+sql/0002_tenant_foundation.sql:612:-- its tenant-table policies are privileged, while its Project-data policies
+sql/0002_tenant_foundation.sql:613:-- still require the session_user actor's active tenant + project role.
+sql/0002_tenant_foundation.sql:614:ALTER TABLE pm.tenants ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql:615:ALTER TABLE pm.tenants FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql:616:ALTER TABLE pm.tenant_memberships ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql:617:ALTER TABLE pm.tenant_memberships FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql:618:ALTER TABLE pm.tenant_audit_events ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql:619:ALTER TABLE pm.tenant_audit_events FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-620-ALTER TABLE pm.projects ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-621-ALTER TABLE pm.projects FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-622-ALTER TABLE pm.project_members ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-623-ALTER TABLE pm.project_members FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-624-ALTER TABLE pm.app_users ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-625-ALTER TABLE pm.app_users FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-626-ALTER TABLE pm.idempotency_requests ENABLE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-627-ALTER TABLE pm.idempotency_requests FORCE ROW LEVEL SECURITY;
+sql/0002_tenant_foundation.sql-628-
+sql/0002_tenant_foundation.sql:629:CREATE POLICY tenants_member_read ON pm.tenants
+sql/0002_tenant_foundation.sql-630-FOR SELECT TO pm_runtime,pm_verifier
+sql/0002_tenant_foundation.sql:631:USING (pm.is_active_tenant_member(id));
+sql/0002_tenant_foundation.sql:632:CREATE POLICY tenants_function_owner ON pm.tenants
+sql/0002_tenant_foundation.sql-633-FOR ALL TO pm_migrator USING (true) WITH CHECK (true);
+sql/0002_tenant_foundation.sql-634-
+sql/0002_tenant_foundation.sql:635:CREATE POLICY tenant_memberships_member_read ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql-636-FOR SELECT TO pm_runtime,pm_verifier
+sql/0002_tenant_foundation.sql-637-USING (user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:638:  OR pm.has_tenant_role(tenant_id,ARRAY['TENANT_OWNER','TENANT_ADMIN']));
+sql/0002_tenant_foundation.sql:639:CREATE POLICY tenant_memberships_function_owner ON pm.tenant_memberships
+sql/0002_tenant_foundation.sql-640-FOR ALL TO pm_migrator USING (true) WITH CHECK (true);
+sql/0002_tenant_foundation.sql-641-
+sql/0002_tenant_foundation.sql:642:CREATE POLICY tenant_audit_admin_read ON pm.tenant_audit_events
+sql/0002_tenant_foundation.sql-643-FOR SELECT TO pm_runtime,pm_verifier
+sql/0002_tenant_foundation.sql:644:USING (pm.has_tenant_role(tenant_id,ARRAY['TENANT_OWNER','TENANT_ADMIN']));
+sql/0002_tenant_foundation.sql:645:CREATE POLICY tenant_audit_function_owner ON pm.tenant_audit_events
+sql/0002_tenant_foundation.sql-646-FOR ALL TO pm_migrator USING (true) WITH CHECK (true);
+sql/0002_tenant_foundation.sql-647-
+sql/0002_tenant_foundation.sql-648-CREATE POLICY projects_member_read ON pm.projects
+sql/0002_tenant_foundation.sql-649-FOR SELECT TO pm_runtime,pm_verifier
+sql/0002_tenant_foundation.sql-650-USING (pm.has_project_role(id,pm.authenticated_actor(),
+sql/0002_tenant_foundation.sql:651:                           ARRAY['OWNER','EDITOR','VIEWER']));
+sql/0002_tenant_foundation.sql:652:CREATE POLICY projects_function_owner_bootstrap_read ON pm.projects
+sql/0002_tenant_foundation.sql-653-FOR SELECT TO pm_migrator
+sql/0002_tenant_foundation.sql:654:USING ((owner_user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:655:        AND pm.is_active_tenant_member(tenant_id))
+sql/0002_tenant_foundation.sql-656-       OR pm.has_project_role(id,pm.authenticated_actor(),
+sql/0002_tenant_foundation.sql:657:                              ARRAY['OWNER','EDITOR','VIEWER']));
+sql/0002_tenant_foundation.sql:658:-- Tenant administrators may inspect only the minimal Project owner metadata
+sql/0002_tenant_foundation.sql-659--- inside this non-login SECURITY DEFINER boundary to prevent revoking a
+sql/0002_tenant_foundation.sql:660:-- tenant member who still owns a Project. This is not a content-access policy.
+sql/0002_tenant_foundation.sql:661:CREATE POLICY projects_function_tenant_admin_guard ON pm.projects
+sql/0002_tenant_foundation.sql-662-FOR SELECT TO pm_migrator
+sql/0002_tenant_foundation.sql:663:USING (pm.has_tenant_role(tenant_id,ARRAY['TENANT_OWNER','TENANT_ADMIN']));
+sql/0002_tenant_foundation.sql:664:CREATE POLICY projects_owner_insert ON pm.projects
+sql/0002_tenant_foundation.sql-665-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:666:WITH CHECK (owner_user_id=pm.require_runtime_identity()
+sql/0002_tenant_foundation.sql:667:            AND pm.is_active_tenant_member(tenant_id));
+sql/0002_tenant_foundation.sql-668-CREATE POLICY projects_member_update ON pm.projects
+sql/0002_tenant_foundation.sql-669-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:670:USING (pm.has_project_role(id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:671:WITH CHECK (pm.has_project_role(id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-672-
+sql/0002_tenant_foundation.sql:673:CREATE POLICY project_members_function_owner_read ON pm.project_members
+sql/0002_tenant_foundation.sql:674:FOR SELECT TO pm_migrator USING (pm.is_active_tenant_member(tenant_id));
+sql/0002_tenant_foundation.sql-675-CREATE POLICY project_members_member_read ON pm.project_members
+sql/0002_tenant_foundation.sql-676-FOR SELECT TO pm_runtime,pm_verifier
+sql/0002_tenant_foundation.sql-677-USING (pm.has_project_role(project_id,pm.authenticated_actor(),
+sql/0002_tenant_foundation.sql:678:                           ARRAY['OWNER','EDITOR','VIEWER']));
+sql/0002_tenant_foundation.sql:679:CREATE POLICY project_members_initial_owner_insert ON pm.project_members
+sql/0002_tenant_foundation.sql-680-FOR INSERT TO pm_migrator
+sql/0002_tenant_foundation.sql:681:WITH CHECK (user_id=pm.authenticated_actor() AND role='OWNER'
+sql/0002_tenant_foundation.sql:682:            AND pm.is_active_tenant_member(tenant_id));
+sql/0002_tenant_foundation.sql-683-
+sql/0002_tenant_foundation.sql-684-DO $$
+sql/0002_tenant_foundation.sql-685-DECLARE t text;
+sql/0002_tenant_foundation.sql-686-BEGIN
+sql/0002_tenant_foundation.sql-687-  FOREACH t IN ARRAY ARRAY[
+--
+sql/0002_tenant_foundation.sql-689-    'memory_events','event_evidence_refs','task_evidence'
+sql/0002_tenant_foundation.sql-690-  ] LOOP
+sql/0002_tenant_foundation.sql-691-    EXECUTE format('ALTER TABLE pm.%I ENABLE ROW LEVEL SECURITY',t);
+sql/0002_tenant_foundation.sql-692-    EXECUTE format('ALTER TABLE pm.%I FORCE ROW LEVEL SECURITY',t);
+sql/0002_tenant_foundation.sql-693-    EXECUTE format(
+sql/0002_tenant_foundation.sql:694:      'CREATE POLICY %I ON pm.%I FOR SELECT TO pm_runtime,pm_verifier,pm_migrator USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY[''OWNER'',''EDITOR'',''VIEWER'']))',
+sql/0002_tenant_foundation.sql:695:      t||'_tenant_project_read',t);
+sql/0002_tenant_foundation.sql-696-  END LOOP;
+sql/0002_tenant_foundation.sql-697-END $$;
+sql/0002_tenant_foundation.sql-698-
+sql/0002_tenant_foundation.sql:699:-- Writes remain OWNER/EDITOR-only. Verifier writes occur only through the
+sql/0002_tenant_foundation.sql-700--- narrowly granted pm.verify_evidence SECURITY DEFINER entrypoint.
+sql/0002_tenant_foundation.sql-701-CREATE POLICY snapshots_runtime_insert ON pm.memory_snapshots
+sql/0002_tenant_foundation.sql-702-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:703:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-704-CREATE POLICY sessions_runtime_insert ON pm.sessions
+sql/0002_tenant_foundation.sql-705-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-706-WITH CHECK (user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:707:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-708-CREATE POLICY sessions_runtime_update ON pm.sessions
+sql/0002_tenant_foundation.sql-709-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:710:USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:711:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-712-CREATE POLICY objectives_runtime_insert ON pm.objectives
+sql/0002_tenant_foundation.sql-713-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-714-WITH CHECK (created_by=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:715:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-716-CREATE POLICY objectives_runtime_update ON pm.objectives
+sql/0002_tenant_foundation.sql-717-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:718:USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:719:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-720-CREATE POLICY decisions_runtime_insert ON pm.decisions
+sql/0002_tenant_foundation.sql-721-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-722-WITH CHECK (created_by=pm.authenticated_actor() AND status='PROPOSED'
+sql/0002_tenant_foundation.sql-723-  AND approved_by IS NULL AND approved_at IS NULL
+sql/0002_tenant_foundation.sql:724:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-725-CREATE POLICY decisions_runtime_update ON pm.decisions
+sql/0002_tenant_foundation.sql-726-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:727:USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:728:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-729-CREATE POLICY tasks_runtime_insert ON pm.tasks
+sql/0002_tenant_foundation.sql-730-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-731-WITH CHECK (created_by=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:732:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-733-CREATE POLICY tasks_runtime_update ON pm.tasks
+sql/0002_tenant_foundation.sql-734-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:735:USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:736:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-737-CREATE POLICY evidence_runtime_insert ON pm.evidence
+sql/0002_tenant_foundation.sql-738-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-739-WITH CHECK (created_by=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql-740-  AND verification_status IN ('UNVERIFIED','USER_REPORTED')
+sql/0002_tenant_foundation.sql-741-  AND verified_by IS NULL AND verified_at IS NULL AND verification_method IS NULL
+sql/0002_tenant_foundation.sql:742:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-743-CREATE POLICY evidence_runtime_update ON pm.evidence
+sql/0002_tenant_foundation.sql-744-FOR UPDATE TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:745:USING (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']))
+sql/0002_tenant_foundation.sql:746:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-747-CREATE POLICY events_runtime_insert ON pm.memory_events
+sql/0002_tenant_foundation.sql-748-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql-749-WITH CHECK (actor_user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:750:  AND pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-751-CREATE POLICY event_refs_runtime_insert ON pm.event_evidence_refs
+sql/0002_tenant_foundation.sql-752-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:753:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-754-CREATE POLICY task_evidence_runtime_insert ON pm.task_evidence
+sql/0002_tenant_foundation.sql-755-FOR INSERT TO pm_runtime,pm_migrator
+sql/0002_tenant_foundation.sql:756:WITH CHECK (pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR']));
+sql/0002_tenant_foundation.sql-757-
+sql/0002_tenant_foundation.sql-758-CREATE POLICY idempotency_actor_select ON pm.idempotency_requests
+sql/0002_tenant_foundation.sql-759-FOR SELECT TO pm_migrator
+sql/0002_tenant_foundation.sql-760-USING (user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:761:  AND (project_id IS NULL OR pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR','VIEWER'])));
+sql/0002_tenant_foundation.sql-762-CREATE POLICY idempotency_actor_insert ON pm.idempotency_requests
+sql/0002_tenant_foundation.sql-763-FOR INSERT TO pm_migrator
+sql/0002_tenant_foundation.sql-764-WITH CHECK (user_id=pm.authenticated_actor());
+sql/0002_tenant_foundation.sql-765-CREATE POLICY idempotency_actor_update ON pm.idempotency_requests
+sql/0002_tenant_foundation.sql-766-FOR UPDATE TO pm_migrator
+sql/0002_tenant_foundation.sql-767-USING (user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:768:  AND (project_id IS NULL OR pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR','VIEWER'])))
+sql/0002_tenant_foundation.sql-769-WITH CHECK (user_id=pm.authenticated_actor()
+sql/0002_tenant_foundation.sql:770:  AND (project_id IS NULL OR pm.has_project_role(project_id,pm.authenticated_actor(),ARRAY['OWNER','EDITOR','VIEWER'])));
+sql/0002_tenant_foundation.sql-771-
+sql/0002_tenant_foundation.sql:772:CREATE POLICY app_users_function_owner ON pm.app_users
+sql/0002_tenant_foundation.sql-773-FOR ALL TO pm_migrator USING (true) WITH CHECK (true);
+sql/0002_tenant_foundation.sql-774-
+sql/0002_tenant_foundation.sql-775--- Idempotency replay must re-check current Project authorization. This prevents
+sql/0002_tenant_foundation.sql-776--- a revoked/suspended member from replaying a previously completed operation.
+sql/0002_tenant_foundation.sql-777-CREATE OR REPLACE FUNCTION pm.acquire_idempotency(
+--
+sql/0002_tenant_foundation.sql-785-  v_actor uuid;
+sql/0002_tenant_foundation.sql-786-  v_row pm.idempotency_requests%ROWTYPE;
+sql/0002_tenant_foundation.sql-787-BEGIN
+sql/0002_tenant_foundation.sql-788-  v_actor:=pm.authenticated_actor();
+sql/0002_tenant_foundation.sql-789-  IF p_key IS NULL OR length(btrim(p_key))=0 OR octet_length(p_request_hash)<>32 THEN
+sql/0002_tenant_foundation.sql:790:    RAISE EXCEPTION 'INVALID_IDEMPOTENCY_INPUT';
+sql/0002_tenant_foundation.sql-791-  END IF;
+sql/0002_tenant_foundation.sql-792-  INSERT INTO pm.idempotency_requests(user_id,operation,idempotency_key,request_sha256)
+sql/0002_tenant_foundation.sql-793-  VALUES(v_actor,p_operation,p_key,p_request_hash)
+sql/0002_tenant_foundation.sql-794-  ON CONFLICT(user_id,operation,idempotency_key) DO NOTHING;
+sql/0002_tenant_foundation.sql-795-  SELECT * INTO v_row FROM pm.idempotency_requests
+sql/0002_tenant_foundation.sql-796-   WHERE user_id=v_actor AND operation=p_operation AND idempotency_key=p_key FOR UPDATE;
+sql/0002_tenant_foundation.sql-797-  IF NOT FOUND THEN
+sql/0002_tenant_foundation.sql:798:    RAISE EXCEPTION 'IDEMPOTENCY_RECORD_NOT_ACCESSIBLE' USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-799-  END IF;
+sql/0002_tenant_foundation.sql-800-  IF v_row.request_sha256<>p_request_hash THEN
+sql/0002_tenant_foundation.sql:801:    RAISE EXCEPTION 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' USING ERRCODE='23505';
+sql/0002_tenant_foundation.sql-802-  END IF;
+sql/0002_tenant_foundation.sql-803-  IF v_row.response_json IS NOT NULL THEN
+sql/0002_tenant_foundation.sql-804-    IF v_row.project_id IS NOT NULL AND NOT pm.has_project_role(
+sql/0002_tenant_foundation.sql:805:      v_row.project_id,v_actor,ARRAY['OWNER','EDITOR','VIEWER']) THEN
+sql/0002_tenant_foundation.sql:806:      RAISE EXCEPTION 'PROJECT_ACCESS_REVOKED' USING ERRCODE='42501';
+sql/0002_tenant_foundation.sql-807-    END IF;
+sql/0002_tenant_foundation.sql-808-    RETURN QUERY SELECT false,v_row.project_id,v_row.event_id,v_row.response_json;
+sql/0002_tenant_foundation.sql-809-  ELSE
+sql/0002_tenant_foundation.sql-810-    RETURN QUERY SELECT true,NULL::uuid,NULL::uuid,NULL::jsonb;
+sql/0002_tenant_foundation.sql-811-  END IF;
+sql/0002_tenant_foundation.sql-812-END;
+sql/0002_tenant_foundation.sql-813-$$;
+sql/0002_tenant_foundation.sql-814-
+sql/0002_tenant_foundation.sql:815:-- Audit and identity functions are deliberately not PUBLIC entrypoints.
+sql/0002_tenant_foundation.sql-816-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pm FROM PUBLIC;
+sql/0002_tenant_foundation.sql-817-REVOKE ALL ON ALL TABLES IN SCHEMA pm FROM PUBLIC;
+sql/0002_tenant_foundation.sql-818-REVOKE ALL ON ALL SEQUENCES IN SCHEMA pm FROM PUBLIC;
+sql/0002_tenant_foundation.sql-819-REVOKE ALL ON pm.database_identities,pm.idempotency_requests,
+sql/0002_tenant_foundation.sql:820:              pm.tenant_bootstrap_state
+sql/0002_tenant_foundation.sql-821-FROM pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql:822:REVOKE ALL ON pm.tenants,pm.tenant_memberships,pm.tenant_audit_events
+sql/0002_tenant_foundation.sql-823-FROM pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-824-REVOKE ALL ON pm.project_members FROM pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-825-REVOKE INSERT,UPDATE,DELETE ON
+sql/0002_tenant_foundation.sql-826-  pm.projects,pm.sessions,pm.objectives,pm.decisions,pm.tasks,pm.evidence,
+sql/0002_tenant_foundation.sql-827-  pm.memory_snapshots,pm.memory_events,pm.event_evidence_refs,pm.task_evidence
+sql/0002_tenant_foundation.sql-828-FROM pm_verifier;
+sql/0002_tenant_foundation.sql-829-
+sql/0002_tenant_foundation.sql:830:GRANT SELECT ON pm.tenants,pm.tenant_memberships,pm.tenant_audit_events
+sql/0002_tenant_foundation.sql-831-TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-832-GRANT SELECT ON pm.app_users,pm.projects,pm.project_members,pm.memory_snapshots,
+sql/0002_tenant_foundation.sql-833-  pm.sessions,pm.objectives,pm.decisions,pm.tasks,pm.evidence,
+sql/0002_tenant_foundation.sql-834-  pm.memory_events,pm.event_evidence_refs,pm.task_evidence
+sql/0002_tenant_foundation.sql-835-TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-836-
+sql/0002_tenant_foundation.sql:837:GRANT INSERT(id,name,slug,description,owner_user_id,tenant_id)
+sql/0002_tenant_foundation.sql-838-ON pm.projects TO pm_runtime;
+sql/0002_tenant_foundation.sql-839-GRANT UPDATE(name,description,version) ON pm.projects TO pm_runtime;
+sql/0002_tenant_foundation.sql-840-
+sql/0002_tenant_foundation.sql-841-GRANT EXECUTE ON FUNCTION pm.authenticated_actor() TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-842-GRANT EXECUTE ON FUNCTION pm.has_project_role(uuid,uuid,text[]) TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql:843:GRANT EXECUTE ON FUNCTION pm.is_active_tenant_member(uuid) TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql:844:GRANT EXECUTE ON FUNCTION pm.has_tenant_role(uuid,text[]) TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql:845:GRANT EXECUTE ON FUNCTION pm.resolve_actor_tenant(uuid) TO pm_runtime;
+sql/0002_tenant_foundation.sql:846:GRANT EXECUTE ON FUNCTION pm.require_runtime_identity() TO pm_runtime;
+sql/0002_tenant_foundation.sql:847:GRANT EXECUTE ON FUNCTION pm.require_verifier_identity() TO pm_verifier;
+sql/0002_tenant_foundation.sql:848:GRANT EXECUTE ON FUNCTION pm.create_initial_owner_membership(uuid) TO pm_runtime;
+sql/0002_tenant_foundation.sql-849-GRANT EXECUTE ON FUNCTION pm.acquire_idempotency(text,text,bytea) TO pm_runtime,pm_verifier;
+sql/0002_tenant_foundation.sql-850-GRANT EXECUTE ON FUNCTION pm.complete_idempotency(text,text,uuid,uuid,jsonb) TO pm_runtime;
+sql/0002_tenant_foundation.sql-851-GRANT EXECUTE ON FUNCTION pm.verify_evidence(uuid,uuid,bigint,text,text,bytea,uuid) TO pm_verifier;
+sql/0002_tenant_foundation.sql-852-
+sql/0002_tenant_foundation.sql:853:-- Final privilege/ownership checks. A login that can bypass RLS invalidates
+sql/0002_tenant_foundation.sql:854:-- the tenant boundary even when every policy is correct.
+sql/0002_tenant_foundation.sql-855-DO $$
+sql/0002_tenant_foundation.sql-856-DECLARE v_bad text;
+sql/0002_tenant_foundation.sql-857-BEGIN
+sql/0002_tenant_foundation.sql-858-  WITH RECURSIVE app_members(oid) AS (
+sql/0002_tenant_foundation.sql-859-    SELECT oid FROM pg_roles WHERE rolname IN ('pm_runtime','pm_verifier')
+--
+sql/0002_tenant_foundation.sql-864-  SELECT string_agg(r.rolname,',') INTO v_bad
+sql/0002_tenant_foundation.sql-865-    FROM pg_roles r JOIN app_members a ON a.oid=r.oid
+sql/0002_tenant_foundation.sql-866-   WHERE r.rolname NOT IN ('pm_runtime','pm_verifier')
+sql/0002_tenant_foundation.sql-867-     AND (r.rolsuper OR r.rolbypassrls);
+sql/0002_tenant_foundation.sql-868-  IF v_bad IS NOT NULL THEN
+sql/0002_tenant_foundation.sql:869:    RAISE EXCEPTION 'Unsafe application LOGIN roles (SUPERUSER/BYPASSRLS): %',v_bad;
+sql/0002_tenant_foundation.sql-870-  END IF;
+sql/0002_tenant_foundation.sql-871-
+sql/0002_tenant_foundation.sql-872-  SELECT string_agg(c.relname,',') INTO v_bad
+sql/0002_tenant_foundation.sql-873-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+sql/0002_tenant_foundation.sql:874:    JOIN pg_roles r ON r.oid=c.relowner
+sql/0002_tenant_foundation.sql-875-   WHERE n.nspname='pm' AND c.relkind IN ('r','p')
+sql/0002_tenant_foundation.sql-876-     AND r.rolname<>'pm_migrator';
+sql/0002_tenant_foundation.sql-877-  IF v_bad IS NOT NULL THEN
+sql/0002_tenant_foundation.sql:878:    RAISE EXCEPTION 'Unexpected pm table owners: %',v_bad;
+sql/0002_tenant_foundation.sql-879-  END IF;
+sql/0002_tenant_foundation.sql-880-
+sql/0002_tenant_foundation.sql-881-  IF EXISTS (
+sql/0002_tenant_foundation.sql-882-    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+sql/0002_tenant_foundation.sql-883-     WHERE n.nspname='pm' AND c.relkind IN ('r','p')
+sql/0002_tenant_foundation.sql-884-       AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+sql/0002_tenant_foundation.sql:885:       AND c.relname NOT IN ('database_identities','tenant_bootstrap_state')
+sql/0002_tenant_foundation.sql-886-  ) THEN
+sql/0002_tenant_foundation.sql:887:    RAISE EXCEPTION 'A tenant/Project table lacks ENABLE+FORCE ROW LEVEL SECURITY';
+sql/0002_tenant_foundation.sql-888-  END IF;
+sql/0002_tenant_foundation.sql-889-END $$;
+sql/0002_tenant_foundation.sql-890-
+sql/0002_tenant_foundation.sql-891--- Security review guard: every SECURITY DEFINER function must be owned by the
+sql/0002_tenant_foundation.sql-892--- non-login, NOBYPASSRLS migration/function role and pin search_path.
+sql/0002_tenant_foundation.sql-893-DO $$
+sql/0002_tenant_foundation.sql-894-DECLARE r record;
+sql/0002_tenant_foundation.sql-895-BEGIN
+sql/0002_tenant_foundation.sql-896-  FOR r IN
+sql/0002_tenant_foundation.sql:897:    SELECT p.oid::regprocedure AS signature, owner.rolname AS owner_name,
+sql/0002_tenant_foundation.sql-898-           p.proconfig
+sql/0002_tenant_foundation.sql-899-      FROM pg_proc p
+sql/0002_tenant_foundation.sql-900-      JOIN pg_namespace n ON n.oid=p.pronamespace
+sql/0002_tenant_foundation.sql:901:      JOIN pg_roles owner ON owner.oid=p.proowner
+sql/0002_tenant_foundation.sql-902-     WHERE n.nspname='pm' AND p.prosecdef
+sql/0002_tenant_foundation.sql-903-  LOOP
+sql/0002_tenant_foundation.sql:904:    IF r.owner_name<>'pm_migrator'
+sql/0002_tenant_foundation.sql-905-       OR NOT EXISTS (SELECT 1 FROM unnest(COALESCE(r.proconfig,ARRAY[]::text[])) c
+sql/0002_tenant_foundation.sql-906-                       WHERE c LIKE 'search_path=%') THEN
+sql/0002_tenant_foundation.sql:907:      RAISE EXCEPTION 'Unsafe SECURITY DEFINER function: % owner=% config=%',
+sql/0002_tenant_foundation.sql:908:        r.signature,r.owner_name,r.proconfig;
+sql/0002_tenant_foundation.sql-909-    END IF;
+sql/0002_tenant_foundation.sql-910-  END LOOP;
+sql/0002_tenant_foundation.sql-911-END $$;
+sql/0002_tenant_foundation.sql-912-
+sql/0002_tenant_foundation.sql-913-RESET ROLE;
+sql/0002_tenant_foundation.sql-914-INSERT INTO public.pm_schema_migrations(version)
+sql/0002_tenant_foundation.sql:915:VALUES ('0002_tenant_foundation');
+sql/0002_tenant_foundation.sql-916-COMMIT;
+--
+scripts/migrate.sh-58-
+scripts/migrate.sh-59-# M1 is forward-only. Hold the database advisory lock across both the
+scripts/migrate.sh-60-# pre-migration backup and migration so concurrent migration containers cannot
+scripts/migrate.sh-61-# overwrite a pre-M1 backup with a post-M1 dump.
+scripts/migrate.sh-62-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'PSQL_M1'
+scripts/migrate.sh:63:SELECT pg_advisory_lock(hashtextextended('ai-project-manager:0002_tenant_foundation', 0));
+scripts/migrate.sh-64-SELECT EXISTS (
+scripts/migrate.sh:65:  SELECT 1 FROM public.pm_schema_migrations WHERE version='0002_tenant_foundation'
+scripts/migrate.sh-66-) AS m1_already_applied \gset
+scripts/migrate.sh-67-\if :m1_already_applied
+scripts/migrate.sh:68:  \echo 'Migration 0002_tenant_foundation already recorded'
+scripts/migrate.sh-69-\else
+scripts/migrate.sh-70-  \! sh -c 'set -eu; : "${PM_M1_BACKUP_PATH:?PM_M1_BACKUP_PATH is required before applying M1}"; umask 077; mkdir -p "$(dirname "$PM_M1_BACKUP_PATH")"; tmp="${PM_M1_BACKUP_PATH}.tmp.$$"; trap "rm -f \"$tmp\"" EXIT; pg_dump --format=custom --file "$tmp" "$DATABASE_URL"; test -s "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" "$PM_M1_BACKUP_PATH"; trap - EXIT'
+scripts/migrate.sh-71-  \if :SHELL_EXIT_CODE
+scripts/migrate.sh-72-    \echo 'M1 pre-migration backup failed; migration was not applied'
+scripts/migrate.sh-73-    \quit 1
+scripts/migrate.sh-74-  \endif
+scripts/migrate.sh:75:  \i sql/0002_tenant_foundation.sql
+scripts/migrate.sh:76:  \echo 'Migration 0002_tenant_foundation applied and recorded'
+scripts/migrate.sh-77-\endif
+scripts/migrate.sh:78:SELECT pg_advisory_unlock(hashtextextended('ai-project-manager:0002_tenant_foundation', 0));
+scripts/migrate.sh-79-PSQL_M1
+cyrus@Cyrus:~/AI-AGENT$
