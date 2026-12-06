@@ -23,6 +23,7 @@ class Auth0Config:
     issuer: str
     audience: str
     allowed_subject: str
+    allowed_client_id: str
     jwks_url: str
 
 
@@ -35,9 +36,10 @@ def load_auth0_config() -> Auth0Config | None:
     issuer = os.environ.get("PM_OIDC_ISSUER", "").strip()
     audience = os.environ.get("PM_MCP_RESOURCE_URL", "").strip()
     subject = os.environ.get("PM_OIDC_ALLOWED_SUBJECT", "").strip()
+    client_id = os.environ.get("PM_OIDC_ALLOWED_CLIENT_ID", "").strip()
     jwks_url = os.environ.get("PM_OIDC_JWKS_URL", "").strip()
 
-    if not any((issuer, audience, subject, jwks_url)):
+    if not any((issuer, audience, subject, client_id, jwks_url)):
         return None
 
     missing = [
@@ -45,6 +47,7 @@ def load_auth0_config() -> Auth0Config | None:
             ("PM_OIDC_ISSUER", issuer),
             ("PM_MCP_RESOURCE_URL", audience),
             ("PM_OIDC_ALLOWED_SUBJECT", subject),
+            ("PM_OIDC_ALLOWED_CLIENT_ID", client_id),
         ) if not value
     ]
     if missing:
@@ -71,6 +74,7 @@ def load_auth0_config() -> Auth0Config | None:
         issuer=issuer,
         audience=audience,
         allowed_subject=subject,
+        allowed_client_id=client_id,
         jwks_url=jwks_url,
     )
 
@@ -108,7 +112,7 @@ class Auth0JWTVerifier(TokenVerifier):
                 return None
 
             client_id = claims.get("azp") or claims.get("client_id")
-            if not isinstance(client_id, str) or not client_id:
+            if not isinstance(client_id, str) or client_id != self.config.allowed_client_id:
                 return None
 
             raw_scope = claims.get("scope", "")
