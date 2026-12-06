@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "implementation/**"
+      - "feat/**"
       - "production-readiness/**"
   pull_request:
     branches: [main]
