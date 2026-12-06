@@ -19,6 +19,10 @@ from collections.abc import Callable
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.auth.settings import AuthSettings
+from pydantic import AnyHttpUrl
+
+from .oauth import Auth0JWTVerifier, REQUIRED_SCOPE, load_auth0_config
 
 from .service import ProjectManagerService
 
@@ -45,7 +49,22 @@ class JsonLogFormatter(logging.Formatter):
 
 
 service = ProjectManagerService()
-mcp = FastMCP("ai-project-manager")
+oauth_config = load_auth0_config()
+AUTH_META = {
+    "securitySchemes": [{"type": "oauth2", "scopes": [REQUIRED_SCOPE]}]
+}
+if oauth_config is None:
+    mcp = FastMCP("ai-project-manager")
+else:
+    mcp = FastMCP(
+        "ai-project-manager",
+        token_verifier=Auth0JWTVerifier(oauth_config),
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl(oauth_config.issuer),
+            resource_server_url=AnyHttpUrl(oauth_config.audience),
+            required_scopes=[REQUIRED_SCOPE],
+        ),
+    )
 
 
 def _invoke(tool_name: str, operation: Callable[[], Any]) -> Any:
@@ -63,7 +82,7 @@ def _invoke(tool_name: str, operation: Callable[[], Any]) -> Any:
     return result
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def create_project(name: str, slug: str, description: str = "",
                    idempotency_key: str = "", tenant_id: str = "") -> dict:
     """Create a project for an active tenant membership; tenant_id is a validated selector."""
@@ -74,7 +93,7 @@ def create_project(name: str, slug: str, description: str = "",
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def update_project(project_id: str, expected_version: int, name: str,
                    description: str, idempotency_key: str) -> dict:
     """Update project metadata with an immutable event and optimistic version check."""
@@ -84,7 +103,7 @@ def update_project(project_id: str, expected_version: int, name: str,
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def get_project_overview(project_id: str) -> dict | None:
     """Retrieve authorized project, objectives, tasks, decisions, sessions, evidence and history."""
     return _invoke("get_project_overview", lambda: service.get_project_overview(
@@ -92,7 +111,7 @@ def get_project_overview(project_id: str) -> dict | None:
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def get_project_recovery(project_id: str) -> dict | None:
     """Recover full project state, event history and latest validated session snapshot."""
     return _invoke("get_project_recovery", lambda: service.get_project_recovery(
@@ -100,7 +119,7 @@ def get_project_recovery(project_id: str) -> dict | None:
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def create_objective(project_id: str, title: str, description: str,
                      expected_sequence: int, idempotency_key: str) -> dict:
     """Create an OPEN project objective with an immutable event."""
@@ -110,13 +129,13 @@ def create_objective(project_id: str, title: str, description: str,
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def get_project_memory(project_id: str) -> dict | None:
     """Read the authorized project's current projection and immutable event history."""
     return _invoke("get_project_memory", lambda: service.get_project_memory(uuid.UUID(project_id)))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def create_session(project_id: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Create a session and immutable recovery snapshot."""
     return _invoke("create_session", lambda: service.create_session(
@@ -125,7 +144,7 @@ def create_session(project_id: str, expected_sequence: int, idempotency_key: str
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def recover_session(project_id: str, session_id: str) -> dict | None:
     """Recover a session from its immutable PostgreSQL snapshot."""
     return _invoke("recover_session", lambda: service.recover_session(
@@ -133,7 +152,7 @@ def recover_session(project_id: str, session_id: str) -> dict | None:
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def create_task(project_id: str, title: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Persist a task and its creation event."""
     return _invoke("create_task", lambda: service.create_task(
@@ -142,7 +161,7 @@ def create_task(project_id: str, title: str, expected_sequence: int, idempotency
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def create_decision(project_id: str, title: str, rationale: str,
                     expected_sequence: int, idempotency_key: str) -> dict:
     """Persist a proposed decision and its event."""
@@ -152,7 +171,7 @@ def create_decision(project_id: str, title: str, rationale: str,
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def register_evidence(project_id: str, evidence_type: str, description: str, uri: str | None,
                       expected_sequence: int, idempotency_key: str) -> dict:
     """Register unverified evidence. Registration never implies verification."""
@@ -162,7 +181,7 @@ def register_evidence(project_id: str, evidence_type: str, description: str, uri
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def verify_evidence(project_id: str, evidence_id: str, expected_sequence: int,
                     method: str, idempotency_key: str) -> dict:
     """Verify evidence through the separate verifier database identity."""
@@ -172,7 +191,7 @@ def verify_evidence(project_id: str, evidence_id: str, expected_sequence: int,
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def start_task(project_id: str, task_id: str, expected_sequence: int, idempotency_key: str) -> dict:
     """Start a READY task using an explicit IN_PROGRESS transition."""
     return _invoke("start_task", lambda: service.start_task(
@@ -181,7 +200,7 @@ def start_task(project_id: str, task_id: str, expected_sequence: int, idempotenc
     ))
 
 
-@mcp.tool()
+@mcp.tool(meta=AUTH_META)
 def complete_task(project_id: str, task_id: str, evidence_id: str,
                   expected_sequence: int, idempotency_key: str) -> dict:
     """Complete a task only when verified completion-proof evidence is linked."""
@@ -189,6 +208,43 @@ def complete_task(project_id: str, task_id: str, evidence_id: str,
         uuid.UUID(project_id), uuid.UUID(task_id), uuid.UUID(evidence_id),
         expected_sequence=expected_sequence, idempotency_key=idempotency_key
     ))
+
+
+
+class HealthCheckMiddleware:
+    """Keep unauthenticated liveness/readiness probes available in OAuth mode."""
+
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] == "http" and scope.get("method") == "GET":
+            path = scope.get("path", "")
+            if path == "/health/live":
+                body = b'{"status":"live"}'
+                status = 200
+            elif path == "/health/ready":
+                try:
+                    service.check_database()
+                    status, body = 200, b'{"status":"ready","database":"reachable"}'
+                except Exception:
+                    logger.exception("readiness_check_failed")
+                    status, body = 503, b'{"status":"not_ready","database":"unreachable"}'
+            else:
+                await self.app(scope, receive, send)
+                return
+            await send({
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
 
 
 class BearerTokenMiddleware:
@@ -251,7 +307,9 @@ class BearerTokenMiddleware:
 
 
 def create_app() -> Any:
-    """Build the authenticated Streamable HTTP ASGI application."""
+    """Build the OAuth-protected or legacy bearer-authenticated MCP application."""
+    if oauth_config is not None:
+        return HealthCheckMiddleware(mcp.streamable_http_app())
     token = _secret_setting("PM_MCP_BEARER_TOKEN")
     if len(token) < 32:
         raise RuntimeError("PM_MCP_BEARER_TOKEN must be configured with at least 32 characters")
