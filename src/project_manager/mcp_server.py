@@ -63,6 +63,7 @@ else:
             issuer_url=AnyHttpUrl(oauth_config.issuer),
             resource_server_url=AnyHttpUrl(oauth_config.audience),
             required_scopes=[REQUIRED_SCOPE],
+            validate_token_resource=True,
         ),
     )
 
