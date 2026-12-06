@@ -33,10 +33,14 @@ def provision_test_identities():
             conn.execute("SET LOCAL ROLE pm_migrator")
             users = {}
             owner_user_id = uuid.uuid4()
-            conn.execute(
-                "INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject) VALUES(%s,%s,%s)",
+            owner_user_id = conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,%s,%s)
+                   ON CONFLICT (oidc_issuer,oidc_subject)
+                   DO UPDATE SET oidc_subject=EXCLUDED.oidc_subject
+                   RETURNING id""",
                 (owner_user_id, "https://tests.invalid", runtime_user),
-            )
+            ).fetchone()[0]
             # Runtime and verifier logins are separate capabilities for the
             # same authenticated actor; the verifier does not become a new
             # project member merely by having a database login.
@@ -46,18 +50,28 @@ def provision_test_identities():
             ):
                 conn.execute(
                     """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
-                       VALUES(%s,%s,%s)""",
+                       VALUES(%s,%s,%s)
+                       ON CONFLICT (database_role)
+                       DO UPDATE SET user_id=EXCLUDED.user_id,
+                                     identity_kind=EXCLUDED.identity_kind""",
                     (role, user_id, kind),
                 )
                 users[role] = user_id
             other_user_id = uuid.uuid4()
-            conn.execute(
-                "INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject) VALUES(%s,%s,%s)",
+            other_user_id = conn.execute(
+                """INSERT INTO pm.app_users(id,oidc_issuer,oidc_subject)
+                   VALUES(%s,%s,%s)
+                   ON CONFLICT (oidc_issuer,oidc_subject)
+                   DO UPDATE SET oidc_subject=EXCLUDED.oidc_subject
+                   RETURNING id""",
                 (other_user_id, "https://tests.invalid", other_user),
-            )
+            ).fetchone()[0]
             conn.execute(
                 """INSERT INTO pm.database_identities(database_role,user_id,identity_kind)
-                   VALUES(%s,%s,'RUNTIME')""",
+                   VALUES(%s,%s,'RUNTIME')
+                   ON CONFLICT (database_role)
+                   DO UPDATE SET user_id=EXCLUDED.user_id,
+                                 identity_kind=EXCLUDED.identity_kind""",
                 (other_user, other_user_id),
             )
             users[other_user] = other_user_id
